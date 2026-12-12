@@ -293,9 +293,8 @@ struct AddConnectionView: View {
         if let connection = connectionToEdit {
             // Update existing connection
             connection.name = connectionName
-            connection.serverIP = host
+            connection.setEndpoint(serverIP: host, port: portNumber)
             connection.username = username
-            connection.port = portNumber
             connection.requiresBiometric = requireBiometric
 
             // Update the stored key only if a new one was provided

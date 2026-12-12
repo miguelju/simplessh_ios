@@ -45,6 +45,13 @@ struct SSHTerminalView: View {
     /// Whether settings sheet is presented
     @State private var showSettings: Bool = false
 
+    /// Set when the server's host key differs from the saved one; the
+    /// connection has already been refused at that point.
+    @State private var changedHostKey: HostKeyPrompt?
+
+    /// Whether the user chose to replace the saved key on that sheet
+    @State private var replacedHostKey: Bool = false
+
     var body: some View {
         ZStack {
             // Terminal output area (full screen)
@@ -67,6 +74,22 @@ struct SSHTerminalView: View {
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $showSettings) {
             SettingsView()
+        }
+        .sheet(item: firstUsePrompt) { prompt in
+            HostKeySheet(prompt: prompt) {
+                sshManager.answerHostKeyPrompt(trust: true)
+            } onCancel: {
+                sshManager.answerHostKeyPrompt(trust: false)
+            }
+        }
+        .sheet(item: $changedHostKey, onDismiss: changedHostKeyDismissed) { prompt in
+            HostKeySheet(prompt: prompt) {
+                connection.trust(prompt.offered)
+                replacedHostKey = true
+                changedHostKey = nil
+            } onCancel: {
+                changedHostKey = nil
+            }
         }
         .toolbar {
             toolbarContent
@@ -188,6 +211,29 @@ struct SSHTerminalView: View {
         .glassEffect(.regular.tint(sshManager.isConnected ? .green : .red).interactive(), in: .capsule)
     }
 
+    // MARK: - Host Key
+
+    /// The manager's pending first-use prompt. Dismissing the sheet in any way
+    /// other than "Trust and connect" declines the key.
+    private var firstUsePrompt: Binding<HostKeyPrompt?> {
+        Binding {
+            sshManager.hostKeyPrompt
+        } set: { prompt in
+            if prompt == nil { sshManager.answerHostKeyPrompt(trust: false) }
+        }
+    }
+
+    /// Connects again if the saved key was replaced, otherwise leaves the
+    /// terminal. Runs once the sheet is gone, so a new alert can be shown.
+    private func changedHostKeyDismissed() {
+        if replacedHostKey {
+            replacedHostKey = false
+            Task { await connectToServer() }
+        } else {
+            dismiss()
+        }
+    }
+
     // MARK: - SSH Actions
 
     /// Connects to the SSH server with biometric authentication
@@ -216,9 +262,11 @@ struct SSHTerminalView: View {
             connection.lastUsedAt = Date()
             try? modelContext.save()
 
-        } catch let error as SSHManager.SSHError {
-            errorMessage = error.localizedDescription
-            showError = true
+        } catch SSHManager.SSHError.hostKeyNotTrusted {
+            // The user said no: nothing to report, nothing to show here.
+            dismiss()
+        } catch SSHManager.SSHError.hostKeyChanged(let saved, let offered) {
+            changedHostKey = HostKeyPrompt(connection: connection, offered: offered, saved: saved)
         } catch {
             errorMessage = error.localizedDescription
             showError = true

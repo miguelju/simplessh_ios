@@ -6,6 +6,13 @@ item ids (A1, B3, …) refer to [`ROADMAP.md`](ROADMAP.md).
 ## [Unreleased]
 
 ### Added
+- C1 — Host-key verification (trust on first use). The first connection to a
+  host shows its key type and SHA256 fingerprint and asks before logging in; the
+  accepted key is saved with the host and is the only one accepted from then
+  on. A changed key is refused before any login attempt, with a warning that
+  shows both fingerprints and offers "Replace saved key". Hosts saved by
+  earlier versions are asked about once. Changing a host's address or port
+  forgets its key. Tests run against a real SSH server in the test process.
 - B5 — `.swift-format` configuration (4-space indentation, 120-column lines,
   swift-format defaults otherwise) and a CI `format` job that runs
   `swift format lint --strict` from the Xcode toolchain, so an unformatted
@@ -32,6 +39,8 @@ item ids (A1, B3, …) refer to [`ROADMAP.md`](ROADMAP.md).
   the tests; `README.md` documents the command.
 
 ### Fixed
+- C1 — Connecting no longer hangs at "Establishing SSH session…" when the
+  server closes the connection before login completes; it reports an error.
 - B1 — A short or truncated OpenSSH key body crashed the key-type detector
   (negative range in the marker scan); it now throws a parse error. An
   unsupported OpenSSH algorithm is reported by name (for example

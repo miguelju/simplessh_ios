@@ -58,6 +58,9 @@ Views → managers → data → Citadel. Details and flow diagrams are in
   are reached only through the `KeyStore` protocol (`\.keyStore` environment
   entry; `SSHManager.connect(to:keyStore:)`). Never put key material in
   SwiftData, logs or test fixtures; tests use `InMemoryKeyStore`.
+- **`HostKeyVerifier` / `TransportMonitor`**: Citadel neither closes a refused
+  connection nor ends its handshake when the server hangs up. Keep the monitor
+  in `channelHandlers`, or `connect` can wait forever.
 
 Source folders: `simplessh/{App,Hosts,Terminal,Security,Settings}`. The app
 group is a synchronized folder, so new files need no project edits.
@@ -66,7 +69,9 @@ group is a synchronized folder, so new files need no project edits.
 
 - Supported private keys: OpenSSH Ed25519, OpenSSH RSA, PEM PKCS#1 RSA, no
   passphrase. Type is detected from content. (C2 adds passphrases and ECDSA.)
-- Host keys are currently accepted blindly (`.acceptAnything()`); C1 fixes it.
+- Host keys are trust-on-first-use (`HostKeyVerifier`); a changed key is refused.
+  Never bring back `.acceptAnything()`. RSA-only servers cannot be reached
+  (NIOSSH has no RSA host keys).
 - No password authentication, by design.
 - Info.plist is generated: usage strings are `INFOPLIST_KEY_` build settings.
 

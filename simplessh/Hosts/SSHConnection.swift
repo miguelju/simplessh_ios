@@ -38,6 +38,10 @@ final class SSHConnection {
     /// Whether biometric authentication is required to use this connection
     var requiresBiometric: Bool
 
+    /// The server's public host key the user trusted, as an SSH wire-format
+    /// blob (see `HostKey`). Nil until the first connection is accepted.
+    private(set) var trustedHostKey: Data?
+
     /// Initialize a new SSH connection
     /// - Parameters:
     ///   - name: Display name for the connection
@@ -55,5 +59,27 @@ final class SSHConnection {
         self.createdAt = Date()
         self.lastUsedAt = nil
         self.requiresBiometric = requiresBiometric
+    }
+
+    /// Saves `key` as the only host key accepted for this host from now on.
+    func trust(_ key: HostKey) {
+        trustedHostKey = key.blob
+        try? modelContext?.save()
+    }
+
+    /// Changes the server address. A saved host key belongs to the address it
+    /// was accepted for, so a different address or port forgets it and the next
+    /// connection asks again.
+    func setEndpoint(serverIP: String, port: Int) {
+        if serverIP != self.serverIP || port != self.port {
+            trustedHostKey = nil
+        }
+        self.serverIP = serverIP
+        self.port = port
+    }
+
+    /// `host:port` for display, with an IPv6 address in brackets.
+    var endpoint: String {
+        serverIP.contains(":") ? "[\(serverIP)]:\(port)" : "\(serverIP):\(port)"
     }
 }

@@ -169,7 +169,7 @@ Tests and CI so that phases C–E can be reviewed on behaviour, not on faith.
 
 ## Phase C — Security and correctness
 
-- [ ] **C1 · Host-key verification (trust on first use)** (M)
+- [x] **C1 · Host-key verification (trust on first use)** (M)
   Replace `hostKeyValidator: .acceptAnything()` with a custom validator.
   First connection: show the trust sheet (mockup 5) with host, key type and
   SHA256 fingerprint; on accept, store the public key on the host record.
@@ -178,6 +178,17 @@ Tests and CI so that phases C–E can be reviewed on behaviour, not on faith.
   saved key" action. Keys screen (E1) lists known hosts.
   *Done when:* connecting to a host whose key changed is refused; test covers
   accept/store/mismatch paths via the validator delegate.
+  *Done 2026-12-12:* `HostKeyVerifier` (`Security/`) replaces
+  `.acceptAnything()` in `SSHManager.connect`; the key is saved in
+  `SSHConnection.trustedHostKey`; `HostKeySheet` shows both cases. A custom
+  delegate is used for later connections too, instead of `trustedKeys`, because
+  the warning needs the key that was presented. `HostKeyVerificationTests` runs
+  the real connect path against an in-process SSH server; with
+  `.acceptAnything()` put back, the changed-key test fails. Checked in the
+  simulator against OpenSSH's sshd: first use, cancel, silent reconnect,
+  changed key refused, replace, server timeout while the sheet is open, and a
+  host saved by the previous build. Not checked on a physical iPhone. The list
+  of known hosts is part of E1.
 
 - [ ] **C2 · Use Citadel's key parsers; add passphrases and ECDSA** (M)
   Delete the hand-rolled OpenSSH Ed25519 parser and PKCS#1 DER walker in

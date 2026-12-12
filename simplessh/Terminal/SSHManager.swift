@@ -39,6 +39,10 @@ class SSHManager: ObservableObject {
     /// Last error encountered
     @Published private(set) var lastError: SSHError?
 
+    /// A first-use host key waiting for the user's answer. The connection
+    /// attempt is paused until `answerHostKeyPrompt(trust:)` is called.
+    @Published private(set) var hostKeyPrompt: HostKeyPrompt?
+
     /// The terminal screen emulator. Owns the screen grid, cursor, scrollback,
     /// and alternate-screen buffer; fed raw PTY bytes as they arrive.
     let terminal = TerminalEmulator()
@@ -92,6 +96,13 @@ class SSHManager: ObservableObject {
     /// Current connection configuration
     private var currentConnection: SSHConnection?
 
+    /// The TCP connection of the attempt in progress; nil once it has
+    /// succeeded, failed or been abandoned. Also identifies the attempt.
+    private var pendingTransport: TransportMonitor?
+
+    /// Resumed with the user's answer to `hostKeyPrompt`.
+    private var hostKeyAnswer: CheckedContinuation<Bool, Never>?
+
     // MARK: - SSH Error Types
 
     /// Enumeration of possible SSH errors
@@ -104,6 +115,10 @@ class SSHManager: ObservableObject {
         case networkError(String)
         case sessionNotConnected
         case commandExecutionFailed(String)
+        /// The user did not trust the key of a host seen for the first time.
+        case hostKeyNotTrusted
+        /// The server presented a key other than the saved one.
+        case hostKeyChanged(saved: HostKey, offered: HostKey)
 
         var errorDescription: String? {
             switch self {
@@ -123,6 +138,10 @@ class SSHManager: ObservableObject {
                 return "SSH session is not connected"
             case .commandExecutionFailed(let reason):
                 return "Command execution failed: \(reason)"
+            case .hostKeyNotTrusted:
+                return "The server's host key was not trusted"
+            case .hostKeyChanged:
+                return "The server's host key has changed. The connection was refused."
             }
         }
     }
@@ -134,7 +153,11 @@ class SSHManager: ObservableObject {
     ///   - connection: SSH connection configuration
     ///   - keyStore: Where the host's private key is read from
     /// - Throws: SSHError if connection fails
+    ///
+    /// The server's host key must match the one saved in `connection`. If none
+    /// is saved, the call publishes `hostKeyPrompt` and waits for the answer.
     func connect(to connection: SSHConnection, keyStore: any KeyStore) async throws {
+        abandonPendingAttempt()
         currentConnection = connection
         statusMessage = "Connecting to \(connection.serverIP)..."
         lastError = nil
@@ -162,21 +185,51 @@ class SSHManager: ObservableObject {
 
         // Connect to the SSH server
         statusMessage = "Establishing SSH session..."
+        let transport = TransportMonitor { [weak self] closed in
+            Task { @MainActor [weak self] in self?.transportDidClose(closed) }
+        }
+        pendingTransport = transport
+        let verifier = HostKeyVerifier(
+            saved: connection.trustedHostKey.map { HostKey(blob: $0) },
+            transport: transport
+        ) { [weak self] key in
+            guard let self, self.pendingTransport === transport else { return false }
+            return await self.askToTrust(key, for: connection)
+        }
+
         let sshClient: SSHClient
         do {
             sshClient = try await SSHClient.connect(
                 host: connection.serverIP,
                 port: connection.port,
                 authenticationMethod: authMethod,
-                hostKeyValidator: .acceptAnything(),
-                reconnect: .never
+                hostKeyValidator: .custom(verifier),
+                reconnect: .never,
+                channelHandlers: [transport]
             )
         } catch {
-            let sshError = SSHError.connectionFailed(error.localizedDescription)
+            transport.close()
+            let sshError: SSHError
+            switch error {
+            case HostKeyVerifier.Refusal.notTrusted:
+                sshError = .hostKeyNotTrusted
+            case HostKeyVerifier.Refusal.changed(let saved, let offered):
+                sshError = .hostKeyChanged(saved: saved, offered: offered)
+            default:
+                sshError = .connectionFailed(error.localizedDescription)
+            }
+            if pendingTransport === transport { pendingTransport = nil }
             self.lastError = sshError
             self.statusMessage = "Connection failed"
             throw sshError
         }
+
+        // `disconnect()` was called while the handshake was finishing.
+        guard pendingTransport === transport else {
+            transport.close()
+            throw SSHError.connectionFailed("The connection was cancelled")
+        }
+        pendingTransport = nil
 
         self.client = sshClient
         self.isConnected = true
@@ -239,8 +292,47 @@ class SSHManager: ObservableObject {
         }
     }
 
+    // MARK: - Host Key Verification
+
+    /// Publishes a prompt for a key seen for the first time, waits for the
+    /// answer, and saves the key with the host if it is trusted.
+    private func askToTrust(_ key: HostKey, for connection: SSHConnection) async -> Bool {
+        statusMessage = "Waiting for host key approval"
+        let trusted = await withCheckedContinuation { continuation in
+            hostKeyAnswer = continuation
+            hostKeyPrompt = HostKeyPrompt(connection: connection, offered: key)
+        }
+        if trusted {
+            connection.trust(key)
+            statusMessage = "Establishing SSH session..."
+        }
+        return trusted
+    }
+
+    /// Answers the pending `hostKeyPrompt`. Does nothing if there is none.
+    func answerHostKeyPrompt(trust: Bool) {
+        hostKeyPrompt = nil
+        let answer = hostKeyAnswer
+        hostKeyAnswer = nil
+        answer?.resume(returning: trust)
+    }
+
+    /// The server hung up: a prompt still open for that connection is moot.
+    private func transportDidClose(_ transport: TransportMonitor) {
+        guard pendingTransport === transport else { return }
+        answerHostKeyPrompt(trust: false)
+    }
+
+    /// Ends an attempt that has not finished, including one waiting on a prompt.
+    private func abandonPendingAttempt() {
+        pendingTransport?.close()
+        pendingTransport = nil
+        answerHostKeyPrompt(trust: false)
+    }
+
     /// Disconnects from the current SSH session
     func disconnect() {
+        abandonPendingAttempt()
         shellTask?.cancel()
         shellTask = nil
         _stdinWriter = nil

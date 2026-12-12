@@ -22,7 +22,8 @@ simplessh/
 │   └── FontRegistrar.swift       Registers bundled MesloLGS NF (Regular/Bold) via Core Text
 ├── Hosts/
 │   ├── SSHConnection.swift       @Model: name, serverIP, username, port, createdAt, lastUsedAt,
-│   │                             requiresBiometric. No key logic; the key lives in a KeyStore under id
+│   │                             requiresBiometric, trustedHostKey (the server's public key). The private
+│   │                             key is not here; it lives in a KeyStore under id
 │   ├── ContentView.swift         Host list (List + value-based NavigationLink), edit mode,
 │   │                             context menu, swipe-to-delete
 │   └── AddConnectionView.swift   Add/edit form, validation, isValidHost(), InputFieldView
@@ -31,13 +32,16 @@ simplessh/
 │   │                             key parsing, coalesced rendering
 │   ├── TerminalEmulator.swift    Stateful VT100/xterm emulator → AttributedString
 │   ├── SSHTerminalView.swift     Terminal screen: output, hidden keyboard capture, status pill
+│   ├── HostKeySheet.swift        First-use and changed-key sheets (HostKeyPrompt is their content)
 │   └── TerminalKeyboardView.swift TerminalTextField (UITextField subclass) + TerminalKeyboardCapture
 │                                 (UIViewRepresentable); accessory toolbar; hardware-key mapping
 ├── Security/
 │   ├── KeyStore.swift            KeyStore protocol (store/retrieve/delete by id) + the
 │   │                             `\.keyStore` environment entry, defaulting to KeychainManager.shared
-│   └── KeychainManager.swift     Keychain CRUD with SecAccessControl (conforms to KeyStore);
-│                                 LocalAuthentication helpers
+│   ├── KeychainManager.swift     Keychain CRUD with SecAccessControl (conforms to KeyStore);
+│   │                             LocalAuthentication helpers
+│   ├── HostKey.swift             A server's public host key: wire blob, type, SHA256 fingerprint
+│   └── HostKeyVerifier.swift     Trust-on-first-use decision (NIOSSH delegate) + TransportMonitor
 ├── Settings/
 │   ├── TerminalSettings.swift    AppAppearance, TerminalFont, TerminalTheme, TerminalSettingsStore
 │   └── SettingsView.swift        Appearance + theme pickers with live preview
@@ -53,7 +57,10 @@ simplesshTests/                   Unit-test bundle (Swift Testing), hosted by th
 ├── PrivateKeyParsingTests.swift  Accepted formats and every rejection path of parsePrivateKey
 ├── HostValidationTests.swift     isValidHost accept/reject tables
 ├── SSHManagerTests.swift         connect() against an in-memory KeyStore; render-theme changes
+├── HostKeyTests.swift            Fingerprints against ssh-keygen output; when a saved key is forgotten
+├── HostKeyVerificationTests.swift connect() against a real SSH server: accept, store, mismatch, hang-up
 └── Support/
+    ├── TestSSHServer.swift       In-process Citadel server on 127.0.0.1 that counts login attempts
     ├── TestKeys.swift            Generates Ed25519 (CryptoKit) and RSA (Security) keys at test
     │                             time and serialises them as OpenSSH / PKCS#1 text
     └── InMemoryKeyStore.swift    Dictionary-backed KeyStore
@@ -116,7 +123,8 @@ connectToServer()
  │   ├─ terminal.reset(); render
  │   ├─ keyStore.retrieveSSHKey(id)          ← Keychain SecItemCopyMatching; may prompt again (roadmap C3)
  │   ├─ parsePrivateKey() → SSHAuthenticationMethod (see Key parsing)
- │   ├─ SSHClient.connect(host, port, authenticationMethod, hostKeyValidator: .acceptAnything(), reconnect: .never)
+ │   ├─ SSHClient.connect(host, port, authenticationMethod, hostKeyValidator: .custom(verifier), reconnect: .never,
+ │   │                    channelHandlers: [transport])          ← see Host-key verification
  │   ├─ client.onDisconnect → isConnected = false, "[Connection closed]"
  │   └─ shellTask = Task { client.withPTY(term: "xterm-256color", 80×24) { output, writer in
  │          _stdinWriter = writer
@@ -125,8 +133,7 @@ connectToServer()
  └─ connection.lastUsedAt = Date(); modelContext.save()
 ```
 
-`hostKeyValidator: .acceptAnything()` is a known gap (roadmap C1). The PTY size
-is fixed at 80×24 (roadmap D1).
+The PTY size is fixed at 80×24 (roadmap D1).
 
 Output path: `processTerminalOutput` feeds the bytes to `TerminalEmulator`,
 writes back any query reply the emulator queued (`drainReply()`), then calls
@@ -213,6 +220,40 @@ is reported by name.
 Roadmap C2 replaces the custom Ed25519 and PKCS#1 code with Citadel's own
 initialisers (which also take a passphrase) and adds ECDSA.
 
+## Host-key verification
+
+Trust on first use. `SSHConnection.trustedHostKey` holds the server's public key
+as its SSH wire blob, and `HostKeyVerifier`, a NIOSSH server-authentication
+delegate, compares it byte for byte with the one presented:
+
+| Saved key | Presented key | Result |
+|---|---|---|
+| none | any | `SSHManager.hostKeyPrompt` is published and the handshake waits. Trust saves the key and continues; anything else throws `.hostKeyNotTrusted` |
+| present | the same | Accepted silently |
+| present | different, of any type | Refused without asking: `.hostKeyChanged(saved:offered:)` |
+
+NIOSSH verifies the server's signature before it calls the delegate, and sends no
+login request until the delegate approves, so a refused server never sees the
+username or a signature made with the user's key. NIOSSH calls the delegate again
+on every re-key; the verifier remembers an accepted key, so it does not ask twice
+and the key cannot change mid-session.
+
+`SSHTerminalView` shows both cases with `HostKeySheet`. Dismissing the first-use
+sheet in any way other than "Trust and connect" declines. "Replace saved key"
+stores the presented key and connects again, so the new connection goes through
+the normal check. Changing a host's address or port (`setEndpoint`) forgets its
+key. Hosts saved before this existed have no key and are asked about once.
+
+`TransportMonitor` sits ahead of NIOSSH in the channel pipeline to cover two gaps
+in Citadel: it does not close a connection whose key was refused, and its
+handshake waits forever if the server hangs up. The monitor lets the manager
+close the socket, and turns a hang-up into an error that also withdraws an open
+prompt (sshd hangs up after `LoginGraceTime`, two minutes by default).
+
+NIOSSH negotiates Ed25519 first, then ECDSA P-384, P-256 and P-521. It has no RSA
+host keys, so a server with only an RSA host key cannot be reached. A server that
+gains a key of a type earlier in that list shows up as a changed key.
+
 ## Key storage
 
 Views and `SSHManager` reach private keys only through the `KeyStore` protocol
@@ -239,7 +280,7 @@ the read itself can prompt.
 `simplesshTests` is a Swift Testing bundle hosted by the app (`@testable import
 simplessh`), with the same `MainActor` default isolation as the app so
 `TerminalEmulator` and the parser can be called directly. Everything runs on the
-simulator; nothing touches the Keychain, Face ID or the network.
+simulator; nothing touches the Keychain, Face ID or any host but `127.0.0.1`.
 
 - **TerminalEmulator** — small grids (for example 10×4) fed byte strings, asserted
   through the inspection accessors and `render(...)`.
@@ -255,6 +296,13 @@ simulator; nothing touches the Keychain, Face ID or the network.
   key, invalid key, and a valid key that reaches a refused TCP connection on
   `127.0.0.1:1` (no server involved). Render-theme changes are asserted through
   `outputVersion` and the fonts in `renderedScreen`.
+- **Host keys** — fingerprints are compared with recorded `ssh-keygen -lf`
+  output. `HostKeyVerificationTests` runs `SSHManager.connect` against
+  `TestSSHServer`, a Citadel server in the test process, for first use (trust
+  and decline), a saved key, a changed key, a key of another type, a damaged
+  saved key, disconnecting or losing the server while the prompt is open, and a
+  re-key. The server counts login attempts, so the tests assert that a refused
+  host received none.
 
 Run: `xcodebuild … -scheme simplessh -sdk iphonesimulator -destination … test`
 (see `README.md`).

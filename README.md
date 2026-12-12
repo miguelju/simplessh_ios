@@ -19,6 +19,10 @@ current plan of record is [`ROADMAP.md`](ROADMAP.md); how the app is built is in
 - Private keys live only in the iOS Keychain (device-only, hardware-encrypted),
   never in SwiftData. Optional Face ID / Touch ID gate per host, with passcode
   fallback.
+- The server's host key is checked on every connection. The first time, the app
+  shows its SHA256 fingerprint and asks; after that only the saved key is
+  accepted. If it changes, the connection is refused before any login attempt
+  and a warning shows both fingerprints, with an explicit "Replace saved key".
 - Keys are auto-detected: OpenSSH Ed25519, OpenSSH RSA, PEM PKCS#1 RSA. Keys
   must not have a passphrase (see roadmap item C2).
 
@@ -75,7 +79,10 @@ open simplessh.xcodeproj
 3. Select your iPhone and press **⌘R**.
 4. Tap **+**, fill in the host, paste a private key, choose whether to require
    Face ID, and save.
-5. Tap the host. Authenticate if asked, and the shell appears.
+5. Tap the host and authenticate if asked. On the first connection, compare the
+   fingerprint shown with the server's
+   (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the server) and tap
+   **Trust and connect**. The shell appears.
 
 Command line:
 
@@ -87,7 +94,7 @@ xcodebuild -project simplessh.xcodeproj -scheme simplessh -sdk iphoneos build
 xcodebuild -project simplessh.xcodeproj -scheme simplessh -sdk iphonesimulator \
   -destination 'platform=iOS Simulator,name=iPhone 17' build
 
-# Unit tests (terminal emulator, key parsing, host validation)
+# Tests (terminal emulator, key parsing, host validation, host-key checks)
 xcodebuild -project simplessh.xcodeproj -scheme simplessh -sdk iphonesimulator \
   -destination 'platform=iOS Simulator,name=iPhone 17' test
 ```
@@ -125,7 +132,8 @@ blame skips it automatically, and locally
 | Face ID never prompts | Simulator, or Face ID not enrolled. Use a device. |
 | Connection timeout | Server not reachable from the phone's network, sshd not running, or firewall. Try `ssh user@host` from a laptop on the same network first. |
 | Authentication failed | Public key not in the server's `authorized_keys`, wrong username, or a passphrase-protected key (not supported yet, roadmap C2). |
-| Host key never checked | Known gap: the client currently accepts any host key. Roadmap item C1 adds trust-on-first-use verification. |
+| "First connection to…" for a host you already use | Expected once after updating from a version that did not save host keys, and after changing a host's address or port. |
+| "Host key changed for…" | The server presented a key other than the saved one: it was reinstalled, its key was replaced or a key of another type was added, or something is intercepting the connection. Check the fingerprint on the server before tapping **Replace saved key**. |
 
 ## SSH key authentication
 
