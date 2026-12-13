@@ -187,8 +187,9 @@ Tests and CI so that phases C–E can be reviewed on behaviour, not on faith.
   `.acceptAnything()` put back, the changed-key test fails. Checked in the
   simulator against OpenSSH's sshd: first use, cancel, silent reconnect,
   changed key refused, replace, server timeout while the sheet is open, and a
-  host saved by the previous build. Not checked on a physical iPhone. The list
-  of known hosts is part of E1.
+  host saved by the previous build. On a physical iPhone the fingerprint
+  matched the server's and the reconnect was silent. The list of known hosts
+  is part of E1.
 
 - [ ] **C2 · Use Citadel's key parsers; add passphrases and ECDSA** (M)
   Delete the hand-rolled OpenSSH Ed25519 parser and PKCS#1 DER walker in
@@ -228,18 +229,24 @@ Tests and CI so that phases C–E can be reviewed on behaviour, not on faith.
 
 - [ ] **D1 · Fit columns to the screen; window-change on resize** (M)
   Replace the hard-coded 80×24 PTY with a size computed from the view's
-  width/height and the theme's cell size (≈46 cols at 14 pt on an iPhone).
-  Make `TerminalEmulator` resizable. On rotation or font change, call
-  `TTYStdinWriter.changeSize(cols:rows:…)` and resize the grid. Show the live
-  size in the nav subtitle (mockup 2).
+  width/height and the theme's cell size (≈46 cols at 14 pt on an iPhone). Make
+  `TerminalEmulator` resizable. Lines that end exactly at the screen edge
+  currently squeeze the cursor (D2) to a sliver; fitting the columns fixes it.
+  On rotation or font change, call `TTYStdinWriter.changeSize(cols:rows:…)` and
+  resize the grid. Show the live size in the nav subtitle (mockup 2).
   *Done when:* no line wraps at the default size; `htop`/`vim` render at the
   phone width; rotating updates the PTY size (test on device).
 
-- [ ] **D2 · Render the cursor** (S)
+- [x] **D2 · Render the cursor** (S)
   Draw a block cursor at the emulator's cursor position (reverse-video cell),
   hidden when `?25l` is received.
   *Done when:* a caret is visible after the prompt; test asserts the cursor
   cell is styled.
+  *Done 2026-12-12:* `TerminalEmulator.render(showsCursor:)` reverses the
+  cursor's cell; `SSHManager` asks for it while connected; `?25l` / `?25h` hide
+  and show it. Eight tests in `TerminalEmulatorTests`. Checked in the simulator
+  at a zsh prompt, inside a typed command and in Vim. Not checked on a physical
+  iPhone. The cursor does not blink. Known gap: see D1.
 
 - [ ] **D3 · Incremental rendering** (M)
   Render only the live screen per output batch; cache scrollback lines as

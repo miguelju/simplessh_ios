@@ -172,6 +172,7 @@ struct AddConnectionView: View {
                 .font(.system(.caption, design: .monospaced))
                 .foregroundStyle(.primary)
                 .scrollContentBackground(.hidden)
+                .tint(.primary)
                 .frame(minHeight: 150)
                 .padding()
                 .background(Color.primary.opacity(0.05))
@@ -421,6 +422,9 @@ struct InputFieldView: View {
                 .keyboardType(keyboardType)
                 .textInputAutocapitalization(autocapitalization)
                 .autocorrectionDisabled()
+                // The caret uses the tint. The default blue disappears on the
+                // blue glass below.
+                .tint(.primary)
         }
         .padding()
         .frame(height: 56)

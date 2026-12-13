@@ -188,20 +188,23 @@ across network reads are handled.
 Supported: CR, LF/VT/FF, BS, TAB, BEL; DECSC/DECRC, RI, IND, NEL, RIS; CSI
 cursor moves (CUU/CUD/CUF/CUB/CNL/CPL/CHA/VPA/CUP), ED/EL/ECH, IL/DL/ICH/DCH,
 DECSTBM, SCOSC/SCORC; SGR 0–4, 7, 9, 21–24, 27, 29, 30–37/39, 40–47/49, 90–97, 100–107,
-38;5/48;5 (256-colour), 38;2/48;2 (true colour); private modes 7 (autowrap) and
-47/1047/1049 (alternate screen); OSC 10/11/12 colour queries. Replies queued for
+38;5/48;5 (256-colour), 38;2/48;2 (true colour); private modes 7 (autowrap),
+25 (cursor visibility) and 47/1047/1049 (alternate screen); OSC 10/11/12 colour queries. Replies queued for
 DSR 5/6, DA, XTWINOPS 14/16/18 and XTVERSION are returned by `drainReply()`.
 
 `render(...)` produces an `AttributedString` from scrollback + screen (or just
 the alternate screen), trimming trailing blank lines and trailing blank cells,
 merging runs of identical style, resolving reverse video and dim against the
-theme defaults. The cursor is not drawn yet (roadmap D2), and the whole
-scrollback is re-rendered on every batch (roadmap D3).
+theme defaults. With `showsCursor` (set by `SSHManager` while connected) the
+cursor's cell is drawn in reverse video, and its line and column are kept from
+trimming. A blank cursor cell is an ordinary space, so it is squeezed when it
+falls just past the screen edge; a non-breaking space would show there but would
+end up in copied text. The whole scrollback is re-rendered on every batch
+(roadmap D3).
 
-Read-only inspection accessors (`cursorRow`/`cursorCol`, `isAlternateScreenActive`,
-`scrollbackLineCount`, `scrollTop`/`scrollBottom`, `cell(row:col:)`, `lineText`,
-`screenText`, `scrollbackLineText`) expose state for the tests and for the
-cursor rendering planned in D2. Nothing else reads them.
+Read-only inspection accessors (`cursorRow`/`cursorCol`, `isCursorVisible`,
+`isAlternateScreenActive`, `scrollbackLineCount`, `scrollTop`/`scrollBottom`, `cell(row:col:)`, `lineText`,
+`screenText`, `scrollbackLineText`) expose state for the tests. Nothing else reads them.
 
 ## Key parsing (`SSHManager.parsePrivateKey`)
 

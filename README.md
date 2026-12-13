@@ -35,6 +35,7 @@ current plan of record is [`ROADMAP.md`](ROADMAP.md); how the app is built is in
 - Oh My Zsh / Powerlevel10k prompts render, including Nerd Font glyphs (the
   MesloLGS NF font is bundled). Terminal queries (DSR, DA, XTWINOPS) are answered
   so prompts that probe the terminal draw immediately.
+- A block cursor shows where you are typing; programs can hide it.
 - Every keystroke goes straight to the PTY. A toolbar above the keyboard adds
   esc, tab, ctrl, arrows and common shell characters; hardware keyboards get
   arrows, function keys and ctrl-combinations.

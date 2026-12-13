@@ -6,6 +6,8 @@ item ids (A1, B3, …) refer to [`ROADMAP.md`](ROADMAP.md).
 ## [Unreleased]
 
 ### Added
+- D2 — The terminal shows its cursor: a block at the current position while
+  connected, hidden when a program asks for it (`?25l`).
 - Apple privacy manifest (`PrivacyInfo.xcprivacy`): the app does not track or
   collect data, and uses `UserDefaults` only for its own settings.
 - C1 — Host-key verification (trust on first use). The first connection to a
@@ -41,6 +43,8 @@ item ids (A1, B3, …) refer to [`ROADMAP.md`](ROADMAP.md).
   the tests; `README.md` documents the command.
 
 ### Fixed
+- The text cursor is visible in the host form. It was drawn in the default blue
+  on fields that are solid blue in dark mode; it now uses the text colour.
 - The 1024-pixel app icon no longer has an alpha channel, which App Store
   Connect can reject. Its pixels are unchanged.
 - C1 — Connecting no longer hangs at "Establishing SSH session…" when the

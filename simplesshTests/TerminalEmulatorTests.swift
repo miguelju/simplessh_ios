@@ -435,4 +435,84 @@ struct TerminalEmulatorTests {
             defaultFont: .system(size: 12), boldFont: .system(size: 12).bold())
         #expect(String(rendered.characters) == "alt")
     }
+
+    // MARK: - Rendered cursor
+
+    /// Renders white on black with the cursor shown.
+    private func renderWithCursor(_ t: TerminalEmulator, showsCursor: Bool = true) -> AttributedString {
+        t.render(
+            defaultForeground: .white, defaultBackground: .black,
+            defaultFont: .system(size: 12), boldFont: .system(size: 12).bold(),
+            showsCursor: showsCursor)
+    }
+
+    /// The text of every run drawn in reverse video (black on white).
+    private func reversedRuns(_ rendered: AttributedString) -> [String] {
+        rendered.runs
+            .filter { $0.backgroundColor == .white && $0.foregroundColor == .black }
+            .map { String(rendered.characters[$0.range]) }
+    }
+
+    @Test func cursorIsAReverseVideoCellAfterThePrompt() {
+        let t = make(cols: 20)
+        t.feed("$ ")
+        let rendered = renderWithCursor(t)
+        #expect(String(rendered.characters) == "$  ")
+        #expect(reversedRuns(rendered) == [" "])
+        #expect(rendered.runs.last?.backgroundColor == .white)
+    }
+
+    @Test func cursorOverTextReversesOnlyThatCell() {
+        let t = make(cols: 20)
+        t.feed("abc\(esc)[2D")
+        let rendered = renderWithCursor(t)
+        #expect(String(rendered.characters) == "abc")
+        #expect(reversedRuns(rendered) == ["b"])
+    }
+
+    @Test func cursorOverAReversedCellShowsItUnreversed() {
+        let t = make(cols: 20)
+        t.feed("\(esc)[7mabc\(esc)[0m\(esc)[2D")
+        #expect(reversedRuns(renderWithCursor(t)) == ["a", "c"])
+    }
+
+    @Test func cursorKeepsItsBlankLine() {
+        let t = make(rows: 5)
+        t.feed("a\r\n\r\n")
+        let rendered = renderWithCursor(t)
+        #expect(String(rendered.characters) == "a\n\n ")
+        #expect(reversedRuns(rendered) == [" "])
+    }
+
+    @Test func cursorIsOnTheRightLineBelowScrollback() {
+        let t = make(rows: 2)
+        t.feed("1\r\n2\r\n3\r\n4\(esc)[A")
+        let rendered = renderWithCursor(t)
+        #expect(String(rendered.characters) == "1\n2\n3 \n4")
+        #expect(reversedRuns(rendered) == [" "])
+    }
+
+    @Test func cursorIsDrawnOnTheAlternateScreen() {
+        let t = make(rows: 2)
+        t.feed("1\r\n2\r\n3\(esc)[?1049halt\r")
+        #expect(reversedRuns(renderWithCursor(t)) == ["a"])
+    }
+
+    @Test func hostHidesAndShowsTheCursor() {
+        let t = make()
+        t.feed("a\(esc)[?25l")
+        #expect(!t.isCursorVisible)
+        #expect(reversedRuns(renderWithCursor(t)).isEmpty)
+        #expect(String(renderWithCursor(t).characters) == "a")
+        t.feed("\(esc)[?25h")
+        #expect(reversedRuns(renderWithCursor(t)) == [" "])
+        t.feed("\(esc)[?25l\(esc)c")
+        #expect(t.isCursorVisible)
+    }
+
+    @Test func cursorIsNotDrawnUnlessAskedFor() {
+        let t = make()
+        t.feed("a")
+        #expect(reversedRuns(renderWithCursor(t, showsCursor: false)).isEmpty)
+    }
 }

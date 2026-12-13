@@ -69,6 +69,8 @@ final class TerminalEmulator {
 
     private var cur = Style()
     private var autowrap = true
+    /// DECTCEM (`?25`): programs hide the cursor while they redraw.
+    private var cursorVisible = true
 
     // MARK: - Parser state machine
 
@@ -95,13 +97,14 @@ final class TerminalEmulator {
 
     // MARK: - Inspection
 
-    // Read-only views of emulator state. The unit tests assert on these, and
-    // the cursor accessors are what a rendered cursor (roadmap D2) will use.
+    // Read-only views of emulator state. Only the unit tests use these.
 
     /// Zero-based cursor row on the active screen.
     var cursorRow: Int { row }
     /// Zero-based cursor column on the active screen.
     var cursorCol: Int { col }
+    /// False while the host has hidden the cursor (`?25l`).
+    var isCursorVisible: Bool { cursorVisible }
     /// True while the alternate screen (`?47`, `?1047`, `?1049`) is active.
     var isAlternateScreenActive: Bool { usingAlt }
     /// Number of main-screen lines that have scrolled off the top.
@@ -151,6 +154,7 @@ final class TerminalEmulator {
         bottom = rows - 1
         cur = Style()
         autowrap = true
+        cursorVisible = true
         pstate = .ground
         csiBuffer = ""
         oscPrevWasEsc = false
@@ -481,10 +485,11 @@ final class TerminalEmulator {
         for code in params {
             switch code {
             case 7: autowrap = enabled
+            case 25: cursorVisible = enabled
             case 47, 1047, 1049:
                 setAlternateScreen(enabled)
             default:
-                break  // 25 (cursor visibility), 2004 (bracketed paste), etc. ignored
+                break  // 2004 (bracketed paste), etc. ignored
             }
         }
     }
@@ -725,18 +730,23 @@ final class TerminalEmulator {
     // MARK: - Rendering
 
     /// Renders scrollback + the visible screen (or just the alternate screen)
-    /// into a styled AttributedString.
+    /// into a styled AttributedString. With `showsCursor`, the cursor is drawn
+    /// as a reverse-video cell unless the host has hidden it.
     func render(
         defaultForeground: Color,
         defaultBackground: Color,
         defaultFont: Font,
-        boldFont: Font
+        boldFont: Font,
+        showsCursor: Bool = false
     ) -> AttributedString {
         var lines: [[Cell]] = usingAlt ? screen : scrollback + screen
+        let cursorLine = showsCursor && cursorVisible ? lines.count - rows + row : nil
 
         // Drop trailing all-blank lines so an 80x24 screen that's mostly empty
-        // doesn't render a tall block of blank rows.
-        while let last = lines.last, last.allSatisfy({ $0.ch == " " && $0.style.bg == nil }) {
+        // doesn't render a tall block of blank rows. The cursor's line stays.
+        while let last = lines.last, lines.count - 1 != cursorLine,
+            last.allSatisfy({ $0.ch == " " && $0.style.bg == nil })
+        {
             lines.removeLast()
         }
 
@@ -745,6 +755,7 @@ final class TerminalEmulator {
             if idx > 0 { result += AttributedString("\n") }
             result += renderLine(
                 line,
+                cursorCol: idx == cursorLine ? col : nil,
                 defaultForeground: defaultForeground,
                 defaultBackground: defaultBackground,
                 defaultFont: defaultFont,
@@ -755,6 +766,7 @@ final class TerminalEmulator {
 
     private func renderLine(
         _ line: [Cell],
+        cursorCol: Int?,
         defaultForeground: Color,
         defaultBackground: Color,
         defaultFont: Font,
@@ -766,6 +778,7 @@ final class TerminalEmulator {
         while end > 0, line[end - 1].ch == " ", line[end - 1].style.bg == nil {
             end -= 1
         }
+        if let cursorCol { end = max(end, cursorCol + 1) }
 
         var result = AttributedString()
         var runText = ""
@@ -782,7 +795,8 @@ final class TerminalEmulator {
         }
 
         for i in 0..<end {
-            let cell = line[i]
+            var cell = line[i]
+            if i == cursorCol { cell.style.reverse.toggle() }
             if runStyle == nil || runStyle == cell.style {
                 runStyle = cell.style
                 runText.append(cell.ch)

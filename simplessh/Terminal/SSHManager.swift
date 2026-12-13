@@ -76,7 +76,8 @@ class SSHManager: ObservableObject {
                 defaultForeground: theme.foreground,
                 defaultBackground: theme.background,
                 defaultFont: theme.font,
-                boldFont: theme.boldFont
+                boldFont: theme.boldFont,
+                showsCursor: self.isConnected
             )
             self.outputVersion &+= 1
         }
