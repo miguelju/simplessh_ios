@@ -60,8 +60,9 @@ simplesshTests/                   Unit-test bundle (Swift Testing), hosted by th
 ├── SSHManagerTests.swift         connect() against an in-memory KeyStore; render-theme changes
 ├── HostKeyTests.swift            Fingerprints against ssh-keygen output; when a saved key is forgotten
 ├── HostKeyVerificationTests.swift connect() against a real SSH server: accept, store, mismatch, hang-up
+├── TerminalInputTests.swift      Typed input reaches a real shell complete and in order
 └── Support/
-    ├── TestSSHServer.swift       In-process Citadel server on 127.0.0.1 that counts login attempts
+    ├── TestSSHServer.swift       In-process Citadel server on 127.0.0.1: counts login attempts, records shell input
     ├── TestKeys.swift            Generates Ed25519 (CryptoKit) and RSA (Security) keys at test
     │                             time and serialises them as OpenSSH / PKCS#1 text
     └── InMemoryKeyStore.swift    Dictionary-backed KeyStore
@@ -126,9 +127,9 @@ connectToServer()
  │   ├─ parsePrivateKey() → SSHAuthenticationMethod (see Key parsing)
  │   ├─ SSHClient.connect(host, port, authenticationMethod, hostKeyValidator: .custom(verifier), reconnect: .never,
  │   │                    channelHandlers: [transport])          ← see Host-key verification
- │   ├─ client.onDisconnect → isConnected = false, "[Connection closed]"
+ │   ├─ client.onDisconnect → isConnected = false, "[Connection closed]" (ignored if not the current client)
  │   └─ shellTask = Task { client.withPTY(term: "xterm-256color", 80×24) { output, writer in
- │          _stdinWriter = writer
+ │          writing task: for await data in shellInput { writer.write(data) }
  │          for try await event in output { processTerminalOutput(text) }   // stdout and stderr
  │      } }
  └─ connection.lastUsedAt = Date(); modelContext.save()
@@ -152,16 +153,23 @@ key press → TerminalTextField / Coordinator.textField(_:shouldChangeCharacters
   printable → UTF-8 bytes          return → 0x0D          backspace → 0x7F
   ctrl toggle + letter → 0x01–0x1A  hardware arrows/F-keys/ctrl → pressesBegan → escape sequences
   accessory toolbar: esc tab ctrl ↑ ↓ ← → | ~ - /
-→ onInput(Data) → SSHManager.sendRawData → TTYStdinWriter.write
+→ onInput(Data) → SSHManager.send → shellInput (AsyncStream) → one writing task → TTYStdinWriter.write
 ```
+
+**One queue, one writer per session.** `send` is synchronous and on the main
+actor, so bytes are queued in the order of the calls; query replies use it too.
+Never write to the PTY from a `Task` per key press: the writes are `async`, so
+fast keys overtook each other (`TerminalInputTests`). The queue is created when
+the connection succeeds, so input typed before the shell opens waits for it, and
+ended on disconnect, so nothing leaks into the next session.
 
 The field always holds a single space and rejects every change (`return false`)
 so iOS keeps firing delete events and no text accumulates. A `UITextField` is
 used rather than bare `UIKeyInput` because it handles the predictive bar, smart
 punctuation and double-character edge cases.
 
-Disconnect: the toolbar button or `onDisappear` cancels `shellTask`, drops the
-writer, flags disconnected and closes the client. When the remote shell exits,
+Disconnect: the toolbar button or `onDisappear` cancels `shellTask`, ends
+the input queue, flags disconnected and closes the client. When the remote shell exits,
 `onDisconnect` fires; the view then waits 500 ms and dismisses (roadmap C6
 replaces this with a "session ended" bar).
 

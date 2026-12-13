@@ -5,7 +5,8 @@
 //  A real SSH server (Citadel's) on localhost with a host key made for the
 //  test. It accepts any public key and counts the authentication requests it
 //  receives, so a test can prove that a refused host key stops the client
-//  before it offers anything.
+//  before it offers anything. Its shell prints `shellGreeting` and records
+//  what each session types.
 //
 
 import Citadel
@@ -20,9 +21,19 @@ nonisolated final class TestSSHServer {
     let port: Int
     private let server: SSHServer
     private let authentication: AcceptAnyKey
+    private let shell: RecordingShell
+
+    /// What every shell session prints when it opens.
+    static let shellGreeting = "ready"
 
     /// Authentication requests received from all clients so far.
     var authenticationRequests: Int { authentication.requests.withLock { $0 } }
+
+    /// The bytes received by each shell session, in the order the sessions opened.
+    var shellInput: [[UInt8]] { shell.input.withLock { $0 } }
+
+    /// Prints `text` in the newest shell session.
+    func print(_ text: String) { shell.output.withLock { $0 }?.write(text) }
 
     /// Starts a server. Pass the `port` of a closed server to take its place.
     init(hostKey: NIOSSHPrivateKey, port: Int? = nil) async throws {
@@ -30,12 +41,33 @@ nonisolated final class TestSSHServer {
         let authentication = AcceptAnyKey()
         self.port = port
         self.authentication = authentication
+        self.shell = RecordingShell()
         self.server = try await SSHServer.host(
             host: "127.0.0.1", port: port, hostKeys: [hostKey], authenticationDelegate: authentication)
+        server.enableShell(withDelegate: shell)
     }
 
     func close() async throws {
         try await server.close()
+    }
+
+    private final class RecordingShell: ShellDelegate, Sendable {
+        let input = Mutex<[[UInt8]]>([])
+        let output = Mutex<ShellOutboundWriter?>(nil)
+
+        func startShell(
+            inbound: AsyncStream<ShellClientEvent>, outbound: ShellOutboundWriter, context: SSHShellContext
+        ) async throws {
+            let session = input.withLock {
+                $0.append([])
+                return $0.count - 1
+            }
+            output.withLock { $0 = outbound }
+            outbound.write(TestSSHServer.shellGreeting)
+            for await case .stdin(let buffer) in inbound {
+                input.withLock { $0[session] += Array(buffer.readableBytesView) }
+            }
+        }
     }
 
     private final class AcceptAnyKey: NIOSSHServerUserAuthenticationDelegate, Sendable {

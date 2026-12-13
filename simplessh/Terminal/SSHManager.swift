@@ -88,8 +88,9 @@ class SSHManager: ObservableObject {
     /// Citadel SSH client
     private var client: SSHClient?
 
-    /// Writer for sending input to the PTY shell
-    nonisolated(unsafe) private var _stdinWriter: TTYStdinWriter?
+    /// Input waiting to be written to the current session's shell. One queue
+    /// with one reader: a task per key press let fast keys overtake each other.
+    private var shellInput: AsyncStream<Data>.Continuation?
 
     /// Background task running the interactive shell session
     private var shellTask: Task<Void, Never>?
@@ -114,8 +115,6 @@ class SSHManager: ObservableObject {
         case shellStartFailed(String)
         case keyParsingFailed(String)
         case networkError(String)
-        case sessionNotConnected
-        case commandExecutionFailed(String)
         /// The user did not trust the key of a host seen for the first time.
         case hostKeyNotTrusted
         /// The server presented a key other than the saved one.
@@ -135,10 +134,6 @@ class SSHManager: ObservableObject {
                 return "Failed to parse SSH private key: \(reason)"
             case .networkError(let reason):
                 return "Network error: \(reason)"
-            case .sessionNotConnected:
-                return "SSH session is not connected"
-            case .commandExecutionFailed(let reason):
-                return "Command execution failed: \(reason)"
             case .hostKeyNotTrusted:
                 return "The server's host key was not trusted"
             case .hostKeyChanged:
@@ -232,18 +227,21 @@ class SSHManager: ObservableObject {
         }
         pendingTransport = nil
 
+        let (input, inputQueue) = AsyncStream.makeStream(of: Data.self)
+        self.shellInput = inputQueue
         self.client = sshClient
         self.isConnected = true
         self.statusMessage = "Connected to \(connection.serverIP)"
 
-        // Monitor disconnection
-        sshClient.onDisconnect { [weak self] in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
+        // Monitor disconnection. After `disconnect()` there is nothing left to
+        // do, and the manager may already be on its next session.
+        sshClient.onDisconnect { [weak self, weak sshClient] in
+            Task { @MainActor [weak self, weak sshClient] in
+                guard let self, let sshClient, self.client === sshClient else { return }
                 self.isConnected = false
                 self.statusMessage = "Disconnected"
                 self.processTerminalOutput("\r\n\r\n[Connection closed]\r\n")
-                self._stdinWriter = nil
+                self.endShellInput()
             }
         }
 
@@ -262,10 +260,13 @@ class SSHManager: ObservableObject {
                         terminalModes: .init([:])
                     )
                 ) { output, writer in
-                    // Store the writer so sendCommand can use it
-                    await MainActor.run {
-                        self._stdinWriter = writer
+                    // The only writer, so input reaches the server in order
+                    let writing = Task {
+                        for await data in input {
+                            try await writer.write(ByteBuffer(bytes: data))
+                        }
                     }
+                    defer { writing.cancel() }
 
                     // Read output and forward to UI
                     for try await event in output {
@@ -285,6 +286,8 @@ class SSHManager: ObservableObject {
                 // Normal disconnection
             } catch {
                 await MainActor.run {
+                    guard self.client === sshClient else { return }
+                    self.endShellInput()
                     self.processTerminalOutput("\r\n[Shell error: \(error.localizedDescription)]\r\n")
                     self.isConnected = false
                     self.statusMessage = "Shell closed"
@@ -336,7 +339,7 @@ class SSHManager: ObservableObject {
         abandonPendingAttempt()
         shellTask?.cancel()
         shellTask = nil
-        _stdinWriter = nil
+        endShellInput()
 
         let client = self.client
         self.client = nil
@@ -349,23 +352,19 @@ class SSHManager: ObservableObject {
         }
     }
 
-    // MARK: - Command Execution
+    // MARK: - Terminal Input
 
-    /// Sends raw data to the SSH channel (for special keys like arrows, etc.)
-    /// - Parameter data: Raw data to send
-    func sendRawData(_ data: Data) async throws {
-        guard let writer = _stdinWriter, isConnected else {
-            throw SSHError.sessionNotConnected
-        }
+    /// Stops accepting input for the current session.
+    private func endShellInput() {
+        shellInput?.finish()
+        shellInput = nil
+    }
 
-        var buffer = ByteBufferAllocator().buffer(capacity: data.count)
-        buffer.writeBytes(data)
-
-        do {
-            try await writer.write(buffer)
-        } catch {
-            throw SSHError.commandExecutionFailed(error.localizedDescription)
-        }
+    /// Queues bytes for the shell: typed text, control keys, query replies.
+    /// They are written in the order of the calls. Does nothing while
+    /// disconnected; input typed before the shell is up is delivered to it.
+    func send(_ data: Data) {
+        shellInput?.yield(data)
     }
 
     // MARK: - Terminal Output Processing
@@ -378,7 +377,7 @@ class SSHManager: ObservableObject {
         // Answer any terminal queries (DSR/DA/OSC color) the emulator generated.
         // Some prompts probe the terminal and block until they get these replies.
         if let reply = terminal.drainReply() {
-            Task { try? await self.sendRawData(Data(reply.utf8)) }
+            send(Data(reply.utf8))
         }
         scheduleRender()
     }

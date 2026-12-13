@@ -59,11 +59,7 @@ struct SSHTerminalView: View {
 
             // Invisible keyboard capture — sits in the ZStack to maintain first responder
             TerminalKeyboardCapture(
-                onInput: { data in
-                    Task {
-                        try? await sshManager.sendRawData(data)
-                    }
-                },
+                onInput: { sshManager.send($0) },
                 isConnected: sshManager.isConnected
             )
             .frame(width: 1, height: 1)

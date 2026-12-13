@@ -45,6 +45,9 @@ Views → managers → data → Citadel. Details and flow diagrams are in
   into one `renderedScreen` update and one `outputVersion` bump per run-loop
   hop. Rendering from a high-frequency `onChange` made SwiftUI drop frames and
   hid the prompt until the next keystroke. Keep it coalesced.
+- **Terminal input goes through `SSHManager.send`**, one queue with one writer.
+  A `Task` per key press let fast keys arrive out of order; do not add another
+  path to the PTY writer.
 - **`TerminalEmulator`** iterates **Unicode scalars, not Characters** (Swift
   merges `\r\n` into one grapheme). It queues replies to DSR/DA/XTWINOPS/OSC
   queries that `SSHManager` must write back via `drainReply()`; prompts such as

@@ -43,6 +43,12 @@ item ids (A1, B3, …) refer to [`ROADMAP.md`](ROADMAP.md).
   the tests; `README.md` documents the command.
 
 ### Fixed
+- Keys typed quickly in the terminal could reach the server out of order
+  (`view /etc/shells` arrived as `viw e/ec/tehlsls`). Typed text, control keys
+  and the replies to terminal queries now go through one ordered queue. Input
+  typed before the shell is up is delivered to it instead of being dropped.
+- Reconnecting right after a disconnect: the old connection's close callback
+  could mark the new session as disconnected.
 - The text cursor is visible in the host form. It was drawn in the default blue
   on fields that are solid blue in dark mode; it now uses the text colour.
 - The 1024-pixel app icon no longer has an alpha channel, which App Store
