@@ -6,6 +6,8 @@ item ids (A1, B3, …) refer to [`ROADMAP.md`](ROADMAP.md).
 ## [Unreleased]
 
 ### Added
+- Apple privacy manifest (`PrivacyInfo.xcprivacy`): the app does not track or
+  collect data, and uses `UserDefaults` only for its own settings.
 - C1 — Host-key verification (trust on first use). The first connection to a
   host shows its key type and SHA256 fingerprint and asks before logging in; the
   accepted key is saved with the host and is the only one accepted from then
@@ -39,6 +41,8 @@ item ids (A1, B3, …) refer to [`ROADMAP.md`](ROADMAP.md).
   the tests; `README.md` documents the command.
 
 ### Fixed
+- The 1024-pixel app icon no longer has an alpha channel, which App Store
+  Connect can reject. Its pixels are unchanged.
 - C1 — Connecting no longer hangs at "Establishing SSH session…" when the
   server closes the connection before login completes; it reports an error.
 - B1 — A short or truncated OpenSSH key body crashed the key-type detector

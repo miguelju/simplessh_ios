@@ -48,6 +48,7 @@ simplessh/
 ├── Assets.xcassets/              App icon, accent colour
 ├── Fonts/                        MesloLGS-NF-Regular.ttf, MesloLGS-NF-Bold.ttf
 ├── screenshots/                  Images used by README.md
+├── PrivacyInfo.xcprivacy         Apple privacy manifest: no tracking or data collection; UserDefaults
 └── simplessh.entitlements        App Sandbox + network.client
 ```
 
