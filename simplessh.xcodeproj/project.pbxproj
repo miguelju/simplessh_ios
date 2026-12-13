@@ -342,6 +342,7 @@
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SELECTED_FILES = readonly;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "Plain SSH";
 				INFOPLIST_KEY_NSBonjourServices = _ssh._tcp.;
 				INFOPLIST_KEY_NSFaceIDUsageDescription = "Authenticate to access SSH keys";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Connect to SSH servers on your local network";
@@ -390,6 +391,7 @@
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SELECTED_FILES = readonly;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "Plain SSH";
 				INFOPLIST_KEY_NSBonjourServices = _ssh._tcp.;
 				INFOPLIST_KEY_NSFaceIDUsageDescription = "Authenticate to access SSH keys";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Connect to SSH servers on your local network";

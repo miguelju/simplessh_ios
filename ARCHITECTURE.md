@@ -1,7 +1,7 @@
 # Architecture
 
-How Simple SSH is put together. Read this before changing data flow, the
-terminal, or key handling. Feature status and planned work are in
+How Plain SSH (project name `simplessh`) is put together. Read this before
+changing data flow, the terminal, or key handling. Feature status and planned work are in
 [`ROADMAP.md`](ROADMAP.md).
 
 ## Layers
@@ -319,6 +319,8 @@ SwiftNIO event loops. Keychain calls are synchronous on the main actor today
 
 ## Configuration
 
+- The name shown on the phone is `INFOPLIST_KEY_CFBundleDisplayName` ("Plain SSH");
+  the target, bundle id and Keychain service keep `simplessh`.
 - Info.plist is generated; `NSFaceIDUsageDescription`,
   `NSLocalNetworkUsageDescription` and `NSBonjourServices` are `INFOPLIST_KEY_`
   build settings.

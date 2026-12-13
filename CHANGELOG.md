@@ -51,6 +51,9 @@ item ids (A1, B3, …) refer to [`ROADMAP.md`](ROADMAP.md).
   `ecdsa-sha2-nistp256`) instead of "unknown".
 
 ### Changed
+- The app is now called **Plain SSH** on the Home Screen and in system prompts.
+  The project and bundle identifier stay `simplessh`, so saved hosts and keys
+  are kept.
 - B2 — `SSHManager` takes its key store as a `connect(to:keyStore:)` parameter
   and its colours/fonts as a `renderTheme` value; it no longer reads
   `KeychainManager.shared` or `TerminalSettingsStore.shared`. The terminal

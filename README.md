@@ -1,9 +1,10 @@
-# Simple SSH — iPhone SSH Terminal Client
+# Plain SSH — iPhone SSH Terminal Client
 
 [![CI](https://github.com/miguelju/simplessh_ios/actions/workflows/ci.yml/badge.svg)](https://github.com/miguelju/simplessh_ios/actions/workflows/ci.yml)
 
-A key-based SSH client for iPhone, built with SwiftUI, SwiftData and
-[Citadel](https://github.com/orlandos-nl/Citadel) (pure-Swift SSH on SwiftNIO).
+Plain SSH (project name `simplessh`) is a key-based SSH client for iPhone, built
+with SwiftUI, SwiftData and [Citadel](https://github.com/orlandos-nl/Citadel)
+(pure-Swift SSH on SwiftNIO).
 Save hosts, keep the private keys in the Keychain behind Face ID, and work in a
 live VT100/xterm terminal.
 
