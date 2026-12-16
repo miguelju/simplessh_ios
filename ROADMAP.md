@@ -245,8 +245,9 @@ Tests and CI so that phases C–E can be reviewed on behaviour, not on faith.
   *Done 2026-12-12:* `TerminalEmulator.render(showsCursor:)` reverses the
   cursor's cell; `SSHManager` asks for it while connected; `?25l` / `?25h` hide
   and show it. Eight tests in `TerminalEmulatorTests`. Checked in the simulator
-  at a zsh prompt, inside a typed command and in Vim. Not checked on a physical
-  iPhone. The cursor does not blink. Known gap: see D1.
+  at a zsh prompt, inside a typed command and in Vim. TestFlight
+  build 31, which includes it, works on a physical iPhone. The cursor does not
+  blink. Known gap: see D1.
 
 - [ ] **D3 · Incremental rendering** (M)
   Render only the live screen per output batch; cache scrollback lines as

@@ -24,6 +24,7 @@ simplessh/
 │   ├── SSHConnection.swift       @Model: name, serverIP, username, port, createdAt, lastUsedAt,
 │   │                             requiresBiometric, trustedHostKey (the server's public key). The private
 │   │                             key is not here; it lives in a KeyStore under id
+│   ├── HostStorage.swift         Add, update and delete a host together with its key, written to disk
 │   ├── ContentView.swift         Host list (List + value-based NavigationLink), edit mode,
 │   │                             context menu, swipe-to-delete
 │   └── AddConnectionView.swift   Add/edit form, validation, isValidHost(), InputFieldView
@@ -57,6 +58,7 @@ simplesshTests/                   Unit-test bundle (Swift Testing), hosted by th
 ├── TerminalEmulatorTests.swift   Grid, cursor, scrollback, alt screen, query replies, split feeds
 ├── PrivateKeyParsingTests.swift  Accepted formats and every rejection path of parsePrivateKey
 ├── HostValidationTests.swift     isValidHost accept/reject tables
+├── HostStorageTests.swift       Hosts and keys on disk when the call returns; what a failed write leaves
 ├── SSHManagerTests.swift         connect() against an in-memory KeyStore; render-theme changes
 ├── HostKeyTests.swift            Fingerprints against ssh-keygen output; when a saved key is forgotten
 ├── HostKeyVerificationTests.swift connect() against a real SSH server: accept, store, mismatch, hang-up
@@ -94,7 +96,7 @@ the generated Info.plist makes `UIAppFonts` awkward), observes
   inside a List; list chrome is hidden so the glass cards show.
 - Edit mode (toolbar ⋯ → Edit) turns rows into buttons that open the edit sheet.
   Long-press offers Edit and Delete without entering edit mode.
-- Delete calls `connection.deleteSSHKey()` and then `modelContext.delete`.
+- Delete (swipe or long-press) calls `ModelContext.deleteHost`, see Saving hosts.
 
 ### Add / edit host (`AddConnectionView`)
 
@@ -105,8 +107,22 @@ empty to keep the existing key).
 Save order: validate name → trim and validate host (`isValidHost`: IPv4 with four
 0–255 octets, IPv6 via `IPv6Address`, or DNS labels; rejects `..`, leading or
 trailing dots, whitespace) → username → key (required only when creating) →
-port 1–65535. On create, the key is stored in the Keychain **before** the record
-is inserted, so a Keychain failure leaves no orphan host.
+port 1–65535. Then `addHost` or `updateHost` writes the result.
+
+### Saving hosts (`HostStorage`)
+
+A host is two records, its details in SwiftData and its key in the `KeyStore`.
+`ModelContext.addHost`, `updateHost` and `deleteHost` change both and call
+`save()` before returning. Do not go back to a bare `insert` or `delete`: those
+wait for SwiftData's autosave, and an app killed in between lost the host and
+left its key in the Keychain.
+
+- **Add** stores the key, then the host. If the host cannot be written, the key is
+  removed again.
+- **Update** puts the details back if either write fails. A key that was already
+  replaced stays replaced.
+- **Delete** removes the host first and the key only once the host is gone from
+  disk, so a failure leaves a host that still works.
 
 ### Terminal (`SSHTerminalView`)
 

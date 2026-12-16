@@ -291,47 +291,28 @@ struct AddConnectionView: View {
             return
         }
 
-        if let connection = connectionToEdit {
-            // Update existing connection
-            connection.name = connectionName
-            connection.setEndpoint(serverIP: host, port: portNumber)
-            connection.username = username
-            connection.requiresBiometric = requireBiometric
-
-            // Update the stored key only if a new one was provided
-            if !sshKey.isEmpty {
-                guard
-                    keyStore.storeSSHKey(
-                        sshKey, for: connection.id.uuidString,
-                        requireBiometric: connection.requiresBiometric)
-                else {
-                    showError(message: "Failed to store SSH key securely. Please try again.")
-                    return
+        do {
+            if let connection = connectionToEdit {
+                // An empty key field keeps the stored key
+                try modelContext.updateHost(connection, key: sshKey.isEmpty ? nil : sshKey, keyStore: keyStore) {
+                    $0.name = connectionName
+                    $0.setEndpoint(serverIP: host, port: portNumber)
+                    $0.username = username
+                    $0.requiresBiometric = requireBiometric
                 }
+            } else {
+                let connection = SSHConnection(
+                    name: connectionName,
+                    serverIP: host,
+                    username: username,
+                    port: portNumber,
+                    requiresBiometric: requireBiometric
+                )
+                try modelContext.addHost(connection, key: sshKey, keyStore: keyStore)
             }
-        } else {
-            // Create and save a new connection
-            let connection = SSHConnection(
-                name: connectionName,
-                serverIP: host,
-                username: username,
-                port: portNumber,
-                requiresBiometric: requireBiometric
-            )
-
-            // Store the key before inserting the record, so a store failure
-            // leaves no orphan host
-            guard
-                keyStore.storeSSHKey(
-                    sshKey, for: connection.id.uuidString,
-                    requireBiometric: connection.requiresBiometric)
-            else {
-                showError(message: "Failed to store SSH key securely. Please try again.")
-                return
-            }
-
-            // Save connection to SwiftData
-            modelContext.insert(connection)
+        } catch {
+            showError(message: error.localizedDescription)
+            return
         }
 
         // Dismiss the view

@@ -216,15 +216,12 @@ struct ContentView: View {
 
     // MARK: - Actions
 
-    /// Deletes a connection from the database and removes its SSH key from Keychain
+    /// Deletes a connection and its private key
     /// - Parameter connection: The connection to delete
     private func deleteConnection(_ connection: SSHConnection) {
         withAnimation {
-            // Delete the private key first
-            keyStore.deleteSSHKey(for: connection.id.uuidString)
-
-            // Delete connection from SwiftData
-            modelContext.delete(connection)
+            // If it fails the host stays in the list, with its key
+            try? modelContext.deleteHost(connection, keyStore: keyStore)
         }
     }
 }
@@ -278,8 +275,7 @@ struct ConnectionRowView: View {
                 .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                     Button(role: .destructive) {
                         withAnimation {
-                            keyStore.deleteSSHKey(for: connection.id.uuidString)
-                            modelContext.delete(connection)
+                            try? modelContext.deleteHost(connection, keyStore: keyStore)
                         }
                     } label: {
                         Label("Delete", systemImage: "trash")

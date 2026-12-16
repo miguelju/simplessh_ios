@@ -43,6 +43,10 @@ item ids (A1, B3, …) refer to [`ROADMAP.md`](ROADMAP.md).
   the tests; `README.md` documents the command.
 
 ### Fixed
+- A host saved just before the app was killed could be lost while its private
+  key stayed in the Keychain. Adding, editing and deleting a host are now written
+  to disk straight away. If a new host cannot be saved, its key is removed and
+  the form says so; a host that cannot be deleted keeps its key.
 - Keys typed quickly in the terminal could reach the server out of order
   (`view /etc/shells` arrived as `viw e/ec/tehlsls`). Typed text, control keys
   and the replies to terminal queries now go through one ordered queue. Input
