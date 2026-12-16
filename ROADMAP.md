@@ -191,7 +191,7 @@ Tests and CI so that phases C–E can be reviewed on behaviour, not on faith.
   matched the server's and the reconnect was silent. The list of known hosts
   is part of E1.
 
-- [ ] **C2 · Use Citadel's key parsers; add passphrases and ECDSA** (M)
+- [x] **C2 · Use Citadel's key parsers; add passphrases and ECDSA** (M)
   Delete the hand-rolled OpenSSH Ed25519 parser and PKCS#1 DER walker in
   `SSHManager` in favour of Citadel's `init(sshEd25519:decryptionKey:)` /
   `init(sshRsa:decryptionKey:)`. Prompt for a passphrase when the key is
@@ -200,6 +200,15 @@ Tests and CI so that phases C–E can be reviewed on behaviour, not on faith.
   `detectOpenSSHKeyType` by removing it.
   *Done when:* an encrypted Ed25519 key and an ECDSA key both authenticate;
   tests from B1 updated; README's "encrypted keys not supported" note removed.
+  *Done 2026-12-15:* `SSHPrivateKey` and `StoredSSHKey` (`Security/`); the form
+  asks for the passphrase. Changed from the plan: Citadel's parsers are not used,
+  because they refuse keys protected with current `ssh-keygen` defaults and do
+  not read ECDSA, so one bounds-checked reader handles every type; BoringSSL
+  replaces the PKCS#1 DER walker. `KeyAuthenticationTests` signs in to an
+  in-process server. Also checked once against 32 keys made by `ssh-keygen` 10.5
+  and 10.6 and OpenSSL: every Ed25519 and ECDSA key signed in to OpenSSH's sshd,
+  and the RSA keys did only with `ssh-rsa` allowed there (C7). The form was
+  checked in the simulator. Not checked on a physical iPhone.
 
 - [ ] **C3 · Single biometric prompt** (S)
   `SSHTerminalView.connectToServer` runs `authenticateUserWithPasscode`,
@@ -224,6 +233,12 @@ Tests and CI so that phases C–E can be reviewed on behaviour, not on faith.
   shell's last output and the error. Show a "Session ended" bar with
   **Reconnect** and **Close**.
   *Done when:* typing `exit` leaves the screen visible with the bar.
+
+- [ ] **C7 · RSA logins with SHA-2 signatures** (M)
+  Citadel signs RSA logins with SHA-1 (`ssh-rsa`) only, up to 0.12.1 at least.
+  OpenSSH 8.8 and later refuse it by default, so RSA keys do not work with
+  current servers. Sign with `rsa-sha2-512` / `rsa-sha2-256`, or drop RSA.
+  *Done when:* an RSA key signs in to an sshd with default settings.
 
 ## Phase D — Terminal
 

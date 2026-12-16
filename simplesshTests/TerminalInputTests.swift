@@ -31,7 +31,7 @@ struct TerminalInputTests {
             name: "test", serverIP: "127.0.0.1", username: "nobody", port: server.port, requiresBiometric: false)
         connection.trust(HostKey(hostKey.publicKey))
         store.storeSSHKey(
-            TestKeys.opensshEd25519(Curve25519.Signing.PrivateKey()),
+            .init(TestKeys.opensshEd25519(Curve25519.Signing.PrivateKey())),
             for: connection.id.uuidString, requireBiometric: false)
         return (server, connection)
     }

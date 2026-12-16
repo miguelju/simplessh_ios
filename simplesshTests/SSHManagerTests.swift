@@ -59,14 +59,14 @@ struct SSHManagerTests {
         let manager = SSHManager(renderTheme: theme)
         let store = InMemoryKeyStore()
         let connection = host()
-        store.storeSSHKey("not a key", for: connection.id.uuidString, requireBiometric: false)
+        store.storeSSHKey(.init("not a key"), for: connection.id.uuidString, requireBiometric: false)
         let error = await connectError(manager, connection, store)
         guard case .keyParsingFailed(let reason)? = error else {
             Issue.record("expected keyParsingFailed, got \(String(describing: error))")
             return
         }
         #expect(reason.contains("Unsupported key format"))
-        #expect(manager.statusMessage == "Invalid SSH key format")
+        #expect(manager.statusMessage == "The SSH key could not be read")
     }
 
     @Test func connectReadsTheKeyFromTheInjectedStoreAndReachesTheTransport() async {
@@ -76,7 +76,7 @@ struct SSHManagerTests {
         let store = InMemoryKeyStore()
         let connection = host(port: 1)
         store.storeSSHKey(
-            TestKeys.opensshEd25519(Curve25519.Signing.PrivateKey()),
+            .init(TestKeys.opensshEd25519(Curve25519.Signing.PrivateKey())),
             for: connection.id.uuidString, requireBiometric: false)
         let error = await connectError(manager, connection, store)
         guard case .connectionFailed? = error else {

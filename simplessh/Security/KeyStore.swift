@@ -12,11 +12,11 @@ import SwiftUI
 protocol KeyStore: AnyObject {
     /// Stores `key` under `identifier`, replacing any existing key.
     @discardableResult
-    func storeSSHKey(_ key: String, for identifier: String, requireBiometric: Bool) -> Bool
+    func storeSSHKey(_ key: StoredSSHKey, for identifier: String, requireBiometric: Bool) -> Bool
 
     /// Returns the key stored under `identifier`, or nil if absent or if the
     /// store's own authentication (Face ID / passcode) failed.
-    func retrieveSSHKey(for identifier: String) -> String?
+    func retrieveSSHKey(for identifier: String) -> StoredSSHKey?
 
     /// Removes the key under `identifier`. Succeeds when there was none.
     @discardableResult

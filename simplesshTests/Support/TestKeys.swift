@@ -10,6 +10,8 @@
 //  tests never need one.
 //
 
+import CCitadelBcrypt
+import CommonCrypto
 import CryptoKit
 import Foundation
 import Security
@@ -63,50 +65,94 @@ enum TestKeys {
 
     // MARK: - openssh-key-v1 container
 
-    /// Wraps a public blob and the private-section fields in an unencrypted
-    /// openssh-key-v1 container: matching check integers, comment, and 1..n
-    /// padding to the 8-byte block size of cipher "none".
+    /// How `ssh-keygen` would protect a key: `-N passphrase -Z cipher -a rounds`.
+    struct Encryption {
+        var passphrase = "correct horse"
+        var cipher = "aes256-ctr"
+        var rounds: UInt32 = 2  // few, to keep the tests fast
+    }
+
+    /// Wraps a public blob and the private-section fields in an openssh-key-v1
+    /// container: matching check integers, comment, and 1..n padding to the
+    /// cipher's block size.
     static func opensshContainer(
         publicBlob: [UInt8],
         privateFields: [UInt8],
-        comment: String = "simplessh-test"
+        comment: String = "simplessh-test",
+        encryption: Encryption? = nil
     ) -> [UInt8] {
         let check = uint32(0x5F5F_5F5F)
         var privateSection = check + check + privateFields + sshString(comment)
         var pad: UInt8 = 1
-        while privateSection.count % 8 != 0 {
+        while privateSection.count % (encryption == nil ? 8 : 16) != 0 {
             privateSection.append(pad)
             pad += 1
         }
+        var header = sshString("none") + sshString("none") + sshString([])
+        if let encryption {
+            let salt = (0..<16).map { _ in UInt8.random(in: 0...255) }
+            header =
+                sshString(encryption.cipher) + sshString("bcrypt")
+                + sshString(sshString(salt) + uint32(encryption.rounds))
+            privateSection = encrypt(privateSection, encryption, salt: salt)
+        }
         return Array("openssh-key-v1\0".utf8)
-            + sshString("none") + sshString("none") + sshString([])
+            + header
             + uint32(1)
             + sshString(publicBlob)
             + sshString(privateSection)
     }
 
-    /// An unencrypted OpenSSH Ed25519 private key for `key`.
+    private static func encrypt(_ section: [UInt8], _ encryption: Encryption, salt: [UInt8]) -> [UInt8] {
+        citadel_set_crypto_hash_sha512 { output, input, count in _ = CC_SHA512(input, CC_LONG(count), output) }
+        let keyLength = ["aes128-ctr": 16, "aes192-ctr": 24][encryption.cipher] ?? 32
+        var secret = [UInt8](repeating: 0, count: keyLength + 16)
+        let passphrase = Array(encryption.passphrase.utf8)
+        citadel_bcrypt_pbkdf(
+            passphrase, passphrase.count, salt, salt.count, &secret, secret.count, encryption.rounds)
+
+        // CTR from its definition: the block cipher over a counter, xor the data
+        var counter = Array(secret.suffix(16))
+        var output: [UInt8] = []
+        for start in stride(from: 0, to: section.count, by: 16) {
+            var keystream = [UInt8](repeating: 0, count: 16)
+            var moved = 0
+            CCCrypt(
+                CCOperation(kCCEncrypt), CCAlgorithm(kCCAlgorithmAES), CCOptions(kCCOptionECBMode),
+                Array(secret.prefix(keyLength)), keyLength, nil, counter, 16, &keystream, 16, &moved)
+            output += zip(section[start..<min(start + 16, section.count)], keystream).map { $0 ^ $1 }
+            for index in counter.indices.reversed() {
+                counter[index] &+= 1
+                if counter[index] != 0 { break }
+            }
+        }
+        return output
+    }
+
+    /// An OpenSSH Ed25519 private key for `key`.
     static func opensshEd25519(
         _ key: Curve25519.Signing.PrivateKey,
         comment: String = "simplessh-test",
-        lineEnding: String = "\n"
+        lineEnding: String = "\n",
+        encryption: Encryption? = nil
     ) -> String {
         let pub = Array(key.publicKey.rawRepresentation)
         let seed = Array(key.rawRepresentation)
         let publicBlob = sshString("ssh-ed25519") + sshString(pub)
         let fields = sshString("ssh-ed25519") + sshString(pub) + sshString(seed + pub)
-        let container = opensshContainer(publicBlob: publicBlob, privateFields: fields, comment: comment)
+        let container = opensshContainer(
+            publicBlob: publicBlob, privateFields: fields, comment: comment, encryption: encryption)
         return armour(container, label: opensshLabel, lineEnding: lineEnding)
     }
 
-    /// An unencrypted OpenSSH RSA private key for `rsa`.
-    static func opensshRSA(_ rsa: RSAComponents, comment: String = "simplessh-test") -> String {
+    /// An OpenSSH RSA private key for `rsa`.
+    static func opensshRSA(_ rsa: RSAComponents, encryption: Encryption? = nil) -> String {
         let publicBlob = sshString("ssh-rsa") + mpint(rsa.e) + mpint(rsa.n)
         let fields =
             sshString("ssh-rsa")
             + mpint(rsa.n) + mpint(rsa.e) + mpint(rsa.d)
             + mpint(rsa.qinv) + mpint(rsa.p) + mpint(rsa.q)
-        let container = opensshContainer(publicBlob: publicBlob, privateFields: fields, comment: comment)
+        let container = opensshContainer(publicBlob: publicBlob, privateFields: fields, encryption: encryption)
         return armour(container, label: opensshLabel)
     }
 
@@ -115,32 +161,58 @@ enum TestKeys {
         armour(rsa.der, label: pkcs1Label)
     }
 
-    /// A well-formed container whose public blob names an algorithm the app
-    /// does not support. The key bytes are placeholders; only the name matters.
-    static func opensshUnsupportedType(_ name: String = "ecdsa-sha2-nistp256") -> String {
-        let point = [UInt8](repeating: 0x04, count: 65)
-        let publicBlob = sshString(name) + sshString("nistp256") + sshString(point)
-        let fields = publicBlob + mpint([UInt8](repeating: 0x07, count: 32))
-        let container = opensshContainer(publicBlob: publicBlob, privateFields: fields)
+    /// The same, encrypted the way `ssh-keygen -m PEM` and OpenSSL do it:
+    /// AES-128-CBC with an MD5-derived key and a `DEK-Info` header.
+    static func encryptedPKCS1RSA(_ rsa: RSAComponents, passphrase: String) -> String {
+        let iv = (0..<16).map { _ in UInt8.random(in: 0...255) }
+        let key = Array(Insecure.MD5.hash(data: Array(passphrase.utf8) + iv.prefix(8)))
+        var output = [UInt8](repeating: 0, count: rsa.der.count + 16)
+        var moved = 0
+        CCCrypt(
+            CCOperation(kCCEncrypt), CCAlgorithm(kCCAlgorithmAES), CCOptions(kCCOptionPKCS7Padding),
+            key, key.count, iv, rsa.der, rsa.der.count, &output, output.count, &moved)
+        let headers =
+            "Proc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,"
+            + iv.map { String(format: "%02X", $0) }.joined() + "\n\n"
+        let body = Data(output.prefix(moved))
+            .base64EncodedString(options: [.lineLength64Characters, .endLineWithLineFeed])
+        return armourRaw(body: headers + body, label: pkcs1Label)
+    }
+
+    /// An OpenSSH ECDSA private key on `curve` ("nistp256", …) from its
+    /// uncompressed public point and its secret number.
+    static func opensshECDSA(
+        curve: String, point: Data, secret: Data, encryption: Encryption? = nil
+    ) -> String {
+        let publicBlob = sshString("ecdsa-sha2-\(curve)") + sshString(curve) + sshString(Array(point))
+        let container = opensshContainer(
+            publicBlob: publicBlob, privateFields: publicBlob + mpint(Array(secret)), encryption: encryption)
         return armour(container, label: opensshLabel)
     }
 
-    /// Looks like a passphrase-protected key: cipher aes256-ctr, KDF bcrypt,
-    /// and a private section of bytes that do not decrypt to matching check
-    /// integers without the passphrase.
-    static func opensshEncrypted() -> String {
-        let key = Curve25519.Signing.PrivateKey()
-        let publicBlob = sshString("ssh-ed25519") + sshString(Array(key.publicKey.rawRepresentation))
-        let kdfOptions = sshString([UInt8](repeating: 0xA5, count: 16)) + uint32(16)
-        var privateSection = [UInt8](repeating: 0x42, count: 160)
-        privateSection.replaceSubrange(0..<8, with: [1, 2, 3, 4, 5, 6, 7, 8])  // check0 != check1
-        let container =
-            Array("openssh-key-v1\0".utf8)
-            + sshString("aes256-ctr") + sshString("bcrypt") + sshString(kdfOptions)
-            + uint32(1)
-            + sshString(publicBlob)
-            + sshString(privateSection)
-        return armour(container, label: opensshLabel)
+    static func opensshECDSA(_ key: P256.Signing.PrivateKey, encryption: Encryption? = nil) -> String {
+        opensshECDSA(
+            curve: "nistp256", point: key.publicKey.x963Representation, secret: key.rawRepresentation,
+            encryption: encryption)
+    }
+
+    static func opensshECDSA(_ key: P384.Signing.PrivateKey, encryption: Encryption? = nil) -> String {
+        opensshECDSA(
+            curve: "nistp384", point: key.publicKey.x963Representation, secret: key.rawRepresentation,
+            encryption: encryption)
+    }
+
+    static func opensshECDSA(_ key: P521.Signing.PrivateKey, encryption: Encryption? = nil) -> String {
+        opensshECDSA(
+            curve: "nistp521", point: key.publicKey.x963Representation, secret: key.rawRepresentation,
+            encryption: encryption)
+    }
+
+    /// A well-formed container whose public blob names an algorithm the app
+    /// does not support. The key bytes are placeholders; only the name matters.
+    static func opensshUnsupportedType(_ name: String) -> String {
+        let blob = sshString(name) + sshString([UInt8](repeating: 0x04, count: 32))
+        return armour(opensshContainer(publicBlob: blob, privateFields: blob), label: opensshLabel)
     }
 
     // MARK: - RSA generation

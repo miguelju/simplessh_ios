@@ -30,7 +30,7 @@ simplessh/
 │   └── AddConnectionView.swift   Add/edit form, validation, isValidHost(), InputFieldView
 ├── Terminal/
 │   ├── SSHManager.swift          @MainActor ObservableObject: connect, PTY shell task, stdin writer,
-│   │                             key parsing, coalesced rendering
+│   │                             coalesced rendering
 │   ├── TerminalEmulator.swift    Stateful VT100/xterm emulator → AttributedString
 │   ├── SSHTerminalView.swift     Terminal screen: output, hidden keyboard capture, status pill
 │   ├── HostKeySheet.swift        First-use and changed-key sheets (HostKeyPrompt is their content)
@@ -41,6 +41,8 @@ simplessh/
 │   │                             `\.keyStore` environment entry, defaulting to KeychainManager.shared
 │   ├── KeychainManager.swift     Keychain CRUD with SecAccessControl (conforms to KeyStore);
 │   │                             LocalAuthentication helpers
+│   ├── SSHPrivateKey.swift       Reads private key files: OpenSSH and PEM RSA, with or without a passphrase
+│   ├── StoredSSHKey.swift        A key and its passphrase as one Keychain item
 │   ├── HostKey.swift             A server's public host key: wire blob, type, SHA256 fingerprint
 │   └── HostKeyVerifier.swift     Trust-on-first-use decision (NIOSSH delegate) + TransportMonitor
 ├── Settings/
@@ -56,7 +58,8 @@ simplessh/
 ```
 simplesshTests/                   Unit-test bundle (Swift Testing), hosted by the app
 ├── TerminalEmulatorTests.swift   Grid, cursor, scrollback, alt screen, query replies, split feeds
-├── PrivateKeyParsingTests.swift  Accepted formats and every rejection path of parsePrivateKey
+├── PrivateKeyParsingTests.swift  Accepted formats, passphrases and every rejection path of SSHPrivateKey
+├── KeyAuthenticationTests.swift  connect() signs in to a real SSH server with each key type
 ├── HostValidationTests.swift     isValidHost accept/reject tables
 ├── HostStorageTests.swift       Hosts and keys on disk when the call returns; what a failed write leaves
 ├── SSHManagerTests.swift         connect() against an in-memory KeyStore; render-theme changes
@@ -107,7 +110,9 @@ empty to keep the existing key).
 Save order: validate name → trim and validate host (`isValidHost`: IPv4 with four
 0–255 octets, IPv6 via `IPv6Address`, or DNS labels; rejects `..`, leading or
 trailing dots, whitespace) → username → key (required only when creating) →
-port 1–65535. Then `addHost` or `updateHost` writes the result.
+port 1–65535 → passphrase, if the key needs one. The key is then read once, off the
+main actor, so an unusable key or a wrong passphrase is reported in the form.
+Closing the form cancels this. Then `addHost` or `updateHost` writes the result.
 
 ### Saving hosts (`HostStorage`)
 
@@ -140,7 +145,7 @@ connectToServer()
  ├─ sshManager.connect(to:keyStore:)          ← keyStore comes from the view's environment
  │   ├─ terminal.reset(); render
  │   ├─ keyStore.retrieveSSHKey(id)          ← Keychain SecItemCopyMatching; may prompt again (roadmap C3)
- │   ├─ parsePrivateKey() → SSHAuthenticationMethod (see Key parsing)
+ │   ├─ await SSHPrivateKey.read() → SSHAuthenticationMethod (see Key parsing; `disconnect()` can end the attempt here)
  │   ├─ SSHClient.connect(host, port, authenticationMethod, hostKeyValidator: .custom(verifier), reconnect: .never,
  │   │                    channelHandlers: [transport])          ← see Host-key verification
  │   ├─ client.onDisconnect → isConnected = false, "[Connection closed]" (ignored if not the current client)
@@ -230,23 +235,31 @@ Read-only inspection accessors (`cursorRow`/`cursorCol`, `isCursorVisible`,
 `isAlternateScreenActive`, `scrollbackLineCount`, `scrollTop`/`scrollBottom`, `cell(row:col:)`, `lineText`,
 `screenText`, `scrollbackLineText`) expose state for the tests. Nothing else reads them.
 
-## Key parsing (`SSHManager.parsePrivateKey`)
+## Key parsing (`SSHPrivateKey`)
 
-`parsePrivateKey(_:)` turns key text into a `ParsedPrivateKey` (`.ed25519` or
-`.rsa`); the private `parsePrivateKey(from:username:)` wraps that in a Citadel
-`SSHAuthenticationMethod`. For OpenSSH containers the algorithm is read from the
-public-key blob (`detectOpenSSHKeyType`, a bounds-checked walk of magic, cipher,
-kdf, key count, blob), so a truncated file throws and an unsupported algorithm
-is reported by name.
+`SSHPrivateKey(text:passphrase:)` turns a key file into Ed25519, ECDSA or RSA key
+material, and `authentication(username:)` wraps that in a Citadel
+`SSHAuthenticationMethod`. Callers use the async `read(_:)`, which runs off the main
+actor: a protected key takes a few hundred milliseconds by design.
+`isEncrypted(_:)` tells the host form whether to ask for a passphrase.
 
-| Input | Path | Result |
-|---|---|---|
-| `-----BEGIN OPENSSH PRIVATE KEY-----`, blob type `ssh-ed25519` | Custom parser: private section; check ints must match (else the key is encrypted); 64-byte private field → first 32 bytes are the seed → `Curve25519.Signing.PrivateKey` | `.ed25519` |
-| Same header, blob type `ssh-rsa` | Citadel `Insecure.RSA.PrivateKey(sshRsa:)` | `.rsa` |
-| `-----BEGIN RSA PRIVATE KEY-----` | PEM → DER, minimal ASN.1 walk for modulus, public and private exponent → BoringSSL BIGNUMs → `Insecure.RSA.PrivateKey` | `.rsa` |
+| Input | Path |
+|---|---|
+| `-----BEGIN OPENSSH PRIVATE KEY-----` | `OpenSSHContainer`: every length is checked; the key type is read from the public blob, so an unsupported type is reported by name; the private section is decrypted if needed (bcrypt KDF, then AES-CTR); the private key must match the public one in the file |
+| `-----BEGIN RSA PRIVATE KEY-----` | BoringSSL's PEM reader, which also handles the older `DEK-Info` encryption |
 
-Roadmap C2 replaces the custom Ed25519 and PKCS#1 code with Citadel's own
-initialisers (which also take a passphrase) and adds ECDSA.
+Two equal check integers start the private section. If they differ after
+decryption, the passphrase was wrong.
+
+Citadel's own readers (`init(sshEd25519:decryptionKey:)`, `init(sshRsa:…)`) are not
+used. Version 0.9.2 refuses a protected key with 18 or more KDF rounds and 0.12.1
+one with 32 or more, while `ssh-keygen` uses 24 (OpenSSH 10.5 on macOS) or 32
+(10.6) by default, and neither reads ECDSA. The bcrypt KDF itself comes from
+Citadel's package (`CCitadelBcrypt`).
+
+Citadel signs RSA logins with SHA-1 (`ssh-rsa`) only. OpenSSH 8.8 and later refuse
+that by default, so `SSHManager` says so when a server turns an RSA key down
+(roadmap C7).
 
 ## Host-key verification
 
@@ -293,6 +306,11 @@ Views and `SSHManager` reach private keys only through the `KeyStore` protocol
 `biometricType`, `isBiometricAuthenticationAvailable`) are LocalAuthentication
 wrappers on `KeychainManager` and are still called directly (roadmap C3).
 
+The store holds a `StoredSSHKey`: the key text as pasted and its passphrase, if any.
+Both go into one Keychain item, so reading them asks for Face ID once. Without a
+passphrase the item is the bare key text, as in earlier versions; with one it is
+JSON.
+
 ### Keychain
 
 `KeychainManager` stores each key as a `kSecClassGenericPassword` item, service
@@ -312,9 +330,9 @@ simulator; nothing touches the Keychain, Face ID or any host but `127.0.0.1`.
 
 - **TerminalEmulator** — small grids (for example 10×4) fed byte strings, asserted
   through the inspection accessors and `render(...)`.
-- **Key parsing** — `TestKeys` generates an Ed25519 key with CryptoKit and an RSA
-  key with `SecKeyCreateRandomKey`, then serialises them itself (openssh-key-v1
-  container, PKCS#1 PEM). The RSA tests sign and verify with the decoded key to
+- **Key parsing** — `TestKeys` generates Ed25519 and ECDSA keys with CryptoKit and an
+  RSA key with `SecKeyCreateRandomKey`, then serialises and encrypts them itself
+  (openssh-key-v1 container, PKCS#1 PEM). The RSA tests sign and verify with the decoded key to
   prove the private exponent was read. Rejection fixtures are built the same
   way: an encrypted-looking container, an unsupported algorithm, truncated
   payloads, a three-byte payload. **No private-key material is committed**; the

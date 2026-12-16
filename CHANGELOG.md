@@ -6,6 +6,9 @@ item ids (A1, B3, …) refer to [`ROADMAP.md`](ROADMAP.md).
 ## [Unreleased]
 
 ### Added
+- C2 — Private keys with a passphrase, and ECDSA keys (P-256, P-384, P-521). The
+  host form asks for the passphrase when the pasted key has one and checks it
+  before saving; it is kept in the Keychain in the same item as the key.
 - D2 — The terminal shows its cursor: a block at the current position while
   connected, hidden when a program asks for it (`?25l`).
 - Apple privacy manifest (`PrivacyInfo.xcprivacy`): the app does not track or
@@ -65,6 +68,13 @@ item ids (A1, B3, …) refer to [`ROADMAP.md`](ROADMAP.md).
   `ecdsa-sha2-nistp256`) instead of "unknown".
 
 ### Changed
+- C2 — A key is read when the host is saved, so one the app cannot use is reported
+  in the form instead of at the first connection. Damaged keys are refused, with
+  the reason.
+- When a server does not accept the key, the message says so instead of showing an
+  internal error code. For an RSA key it adds that servers with OpenSSH 8.8 or
+  later refuse RSA keys from this app. That was already the case; the README
+  wrongly listed RSA without this limit.
 - The app is now called **Plain SSH** on the Home Screen and in system prompts.
   The project and bundle identifier stay `simplessh`, so saved hosts and keys
   are kept.

@@ -31,13 +31,13 @@ class KeychainManager {
 
     /// Stores an SSH private key securely in the Keychain with biometric protection
     /// - Parameters:
-    ///   - key: The SSH private key string (PEM format)
+    ///   - key: The private key, with its passphrase if it has one
     ///   - identifier: Unique identifier for this key (typically connection ID)
     ///   - requireBiometric: Whether to require biometric authentication to access the key
     /// - Returns: True if successful, false otherwise
     @discardableResult
-    func storeSSHKey(_ key: String, for identifier: String, requireBiometric: Bool = true) -> Bool {
-        guard let keyData = key.data(using: .utf8) else {
+    func storeSSHKey(_ key: StoredSSHKey, for identifier: String, requireBiometric: Bool = true) -> Bool {
+        guard let keyData = try? key.encoded else {
             return false
         }
 
@@ -98,8 +98,8 @@ class KeychainManager {
     /// Retrieves an SSH private key from the Keychain
     /// This will trigger biometric authentication if required
     /// - Parameter identifier: Unique identifier for the key
-    /// - Returns: The SSH private key string, or nil if not found or authentication failed
-    func retrieveSSHKey(for identifier: String) -> String? {
+    /// - Returns: The private key, or nil if not found or authentication failed
+    func retrieveSSHKey(for identifier: String) -> StoredSSHKey? {
         // Build query dictionary
         var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -124,7 +124,7 @@ class KeychainManager {
         let status = SecItemCopyMatching(query as CFDictionary, &result)
 
         if status == errSecSuccess, let data = result as? Data {
-            return String(data: data, encoding: .utf8)
+            return StoredSSHKey(encoded: data)
         } else {
             print("Failed to retrieve SSH key: \(status)")
             return nil

@@ -70,8 +70,10 @@ group is a synchronized folder, so new files need no project edits.
 
 ## Key constraints
 
-- Supported private keys: OpenSSH Ed25519, OpenSSH RSA, PEM PKCS#1 RSA, no
-  passphrase. Type is detected from content. (C2 adds passphrases and ECDSA.)
+- Supported private keys (`SSHPrivateKey`): OpenSSH Ed25519, ECDSA and RSA, PEM
+  PKCS#1 RSA, with or without a passphrase. Do not go back to Citadel's key
+  readers: they refuse current `ssh-keygen` passphrase defaults. RSA logins use
+  SHA-1 and fail on OpenSSH 8.8+ (roadmap C7).
 - Host keys are trust-on-first-use (`HostKeyVerifier`); a changed key is refused.
   Never bring back `.acceptAnything()`. RSA-only servers cannot be reached
   (NIOSSH has no RSA host keys).

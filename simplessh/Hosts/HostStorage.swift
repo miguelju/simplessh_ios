@@ -29,7 +29,7 @@ enum HostStorageError: LocalizedError {
 
 extension ModelContext {
     /// Saves a new host and its private key: both, or neither.
-    func addHost(_ connection: SSHConnection, key: String, keyStore: any KeyStore) throws {
+    func addHost(_ connection: SSHConnection, key: StoredSSHKey, keyStore: any KeyStore) throws {
         let identifier = connection.id.uuidString
         guard keyStore.storeSSHKey(key, for: identifier, requireBiometric: connection.requiresBiometric) else {
             throw HostStorageError.keyNotStored
@@ -48,7 +48,7 @@ extension ModelContext {
     /// stored one. If the write fails the details are put back, but a key that
     /// was replaced stays replaced: the old one is gone.
     func updateHost(
-        _ connection: SSHConnection, key: String?, keyStore: any KeyStore, changes: (SSHConnection) -> Void
+        _ connection: SSHConnection, key: StoredSSHKey?, keyStore: any KeyStore, changes: (SSHConnection) -> Void
     ) throws {
         changes(connection)
         if let key {

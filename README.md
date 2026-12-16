@@ -24,8 +24,10 @@ current plan of record is [`ROADMAP.md`](ROADMAP.md); how the app is built is in
   shows its SHA256 fingerprint and asks; after that only the saved key is
   accepted. If it changes, the connection is refused before any login attempt
   and a warning shows both fingerprints, with an explicit "Replace saved key".
-- Keys are auto-detected: OpenSSH Ed25519, OpenSSH RSA, PEM PKCS#1 RSA. Keys
-  must not have a passphrase (see roadmap item C2).
+- Ed25519, ECDSA (P-256, P-384, P-521) and RSA keys, with or without a
+  passphrase. A passphrase is checked when the host is saved and kept in the
+  Keychain with its key. RSA works with older servers only, see
+  [SSH key authentication](#ssh-key-authentication).
 
 **Terminal**
 - Interactive PTY shell (`xterm-256color`) with a stateful VT100/xterm emulator:
@@ -79,8 +81,8 @@ open simplessh.xcodeproj
    `Package.resolved`). If it does not: **File ▸ Packages ▸ Resolve Package Versions**.
 2. Set your team under **Signing & Capabilities** for the `simplessh` target.
 3. Select your iPhone and press **⌘R**.
-4. Tap **+**, fill in the host, paste a private key, choose whether to require
-   Face ID, and save.
+4. Tap **+**, fill in the host, paste a private key, enter its passphrase if the
+   app asks for one, choose whether to require Face ID, and save.
 5. Tap the host and authenticate if asked. On the first connection, compare the
    fingerprint shown with the server's
    (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the server) and tap
@@ -133,7 +135,8 @@ blame skips it automatically, and locally
 | `No such module 'Citadel'` | Packages still resolving. **File ▸ Packages ▸ Resolve Package Versions**, or Reset Package Caches, then clean build. |
 | Face ID never prompts | Simulator, or Face ID not enrolled. Use a device. |
 | Connection timeout | Server not reachable from the phone's network, sshd not running, or firewall. Try `ssh user@host` from a laptop on the same network first. |
-| Authentication failed | Public key not in the server's `authorized_keys`, wrong username, or a passphrase-protected key (not supported yet, roadmap C2). |
+| Authentication failed | Public key not in the server's `authorized_keys`, wrong username, or an RSA key with a server running OpenSSH 8.8 or later (see below). |
+| "The key is protected by a passphrase" | The host was saved by a version that did not ask for passphrases. Edit it and paste the key again. |
 | "First connection to…" for a host you already use | Expected once after updating from a version that did not save host keys, and after changing a host's address or port. |
 | "Host key changed for…" | The server presented a key other than the saved one: it was reinstalled, its key was replaced or a key of another type was added, or something is intercepting the connection. Check the fingerprint on the server before tapping **Replace saved key**. |
 
@@ -145,12 +148,12 @@ credential stuffing, and most hardened servers disable it. See
 [RFC 4252 §7](https://datatracker.ietf.org/doc/html/rfc4252#section-7) and the
 [OpenSSH manual](https://man.openbsd.org/ssh-keygen.1).
 
-Generate a pair on your computer (Ed25519 is recommended; RSA ≥ 4096 bits if you
-must):
+Generate a pair on your computer (Ed25519 is recommended). `ssh-keygen` asks for
+an optional passphrase:
 
 ```bash
 ssh-keygen -t ed25519 -C "you@example.com"        # ~/.ssh/id_ed25519 + .pub
-ssh-keygen -t rsa -b 4096 -C "you@example.com"    # RSA alternative
+ssh-keygen -t ecdsa -b 256 -C "you@example.com"   # ECDSA alternative
 ```
 
 Install the **public** key on the server, then paste the **private** key file,
@@ -165,11 +168,19 @@ cat ~/.ssh/id_ed25519.pub | ssh user@server 'mkdir -p ~/.ssh && cat >> ~/.ssh/au
 | Format | Header | Algorithm |
 |---|---|---|
 | OpenSSH Ed25519 | `-----BEGIN OPENSSH PRIVATE KEY-----` | ssh-ed25519 |
+| OpenSSH ECDSA | `-----BEGIN OPENSSH PRIVATE KEY-----` | ecdsa-sha2-nistp256, -nistp384, -nistp521 |
 | OpenSSH RSA | `-----BEGIN OPENSSH PRIVATE KEY-----` | ssh-rsa |
-| PEM PKCS#1 RSA | `-----BEGIN RSA PRIVATE KEY-----` | RSA |
+| PEM PKCS#1 RSA | `-----BEGIN RSA PRIVATE KEY-----` | ssh-rsa |
 
-The format is detected from the content. Passphrase-protected keys are rejected
-for now.
+The format is detected from the content. Passphrase-protected keys are read when
+encrypted with `ssh-keygen`'s default cipher (`aes256-ctr`, also 128 and 192), or
+with the older PEM encryption for RSA. Security-key types (`sk-…`) and other PEM
+formats are not supported; `ssh-keygen -p -f <key>` rewrites a PEM key in the
+OpenSSH format.
+
+**RSA keys only work with older servers.** The app signs RSA logins with SHA-1
+(`ssh-rsa`), which OpenSSH has refused by default since version 8.8 (2021). Use an
+Ed25519 or ECDSA key instead (roadmap item C7).
 
 Further reading: [RFC 4251](https://datatracker.ietf.org/doc/html/rfc4251)
 (protocol architecture), [GitHub's SSH guide](https://docs.github.com/en/authentication/connecting-to-github-with-ssh),

@@ -8,21 +8,21 @@
 @testable import simplessh
 
 final class InMemoryKeyStore: KeyStore {
-    private(set) var keys: [String: String] = [:]
+    private(set) var keys: [String: StoredSSHKey] = [:]
     private(set) var biometricFlags: [String: Bool] = [:]
 
     /// Makes storing fail, as the Keychain can.
     var refusesKeys = false
 
     @discardableResult
-    func storeSSHKey(_ key: String, for identifier: String, requireBiometric: Bool) -> Bool {
+    func storeSSHKey(_ key: StoredSSHKey, for identifier: String, requireBiometric: Bool) -> Bool {
         guard !refusesKeys else { return false }
         keys[identifier] = key
         biometricFlags[identifier] = requireBiometric
         return true
     }
 
-    func retrieveSSHKey(for identifier: String) -> String? {
+    func retrieveSSHKey(for identifier: String) -> StoredSSHKey? {
         keys[identifier]
     }
 

@@ -5,10 +5,8 @@
 //  Created by Miguel Jackson on 3/18/26.
 //
 
-import CCryptoBoringSSL
 import Citadel
 import Combine
-import Crypto
 import Foundation
 import NIOCore
 import NIOSSH
@@ -131,7 +129,7 @@ class SSHManager: ObservableObject {
             case .shellStartFailed(let reason):
                 return "Failed to start shell: \(reason)"
             case .keyParsingFailed(let reason):
-                return "Failed to parse SSH private key: \(reason)"
+                return "The SSH private key could not be used: \(reason)"
             case .networkError(let reason):
                 return "Network error: \(reason)"
             case .hostKeyNotTrusted:
@@ -141,6 +139,9 @@ class SSHManager: ObservableObject {
             }
         }
     }
+
+    /// Thrown by an attempt that `disconnect()` or a newer attempt ended.
+    private static let cancelled = SSHError.connectionFailed("The connection was cancelled")
 
     // MARK: - Connection Management
 
@@ -161,30 +162,36 @@ class SSHManager: ObservableObject {
         scheduleRender()
 
         // Retrieve the private key
-        guard let privateKeyString = keyStore.retrieveSSHKey(for: connection.id.uuidString) else {
+        guard let storedKey = keyStore.retrieveSSHKey(for: connection.id.uuidString) else {
             let error = SSHError.keyParsingFailed("No key found for this host")
             self.lastError = error
             self.statusMessage = "Failed to retrieve SSH key"
             throw error
         }
 
-        // Parse the private key and build the authentication method
-        let authMethod: SSHAuthenticationMethod
-        do {
-            authMethod = try Self.parsePrivateKey(from: privateKeyString, username: connection.username)
-        } catch {
-            let sshError = (error as? SSHError) ?? SSHError.keyParsingFailed(error.localizedDescription)
-            self.lastError = sshError
-            self.statusMessage = "Invalid SSH key format"
-            throw sshError
-        }
-
-        // Connect to the SSH server
-        statusMessage = "Establishing SSH session..."
+        // Identifies this attempt from here on: `disconnect()` can be called
+        // while the key is being read.
         let transport = TransportMonitor { [weak self] closed in
             Task { @MainActor [weak self] in self?.transportDidClose(closed) }
         }
         pendingTransport = transport
+
+        // Read the private key
+        let privateKey: SSHPrivateKey
+        do {
+            privateKey = try await SSHPrivateKey.read(storedKey)
+        } catch {
+            guard pendingTransport === transport else { throw Self.cancelled }
+            pendingTransport = nil
+            let sshError = SSHError.keyParsingFailed(error.localizedDescription)
+            self.lastError = sshError
+            self.statusMessage = "The SSH key could not be read"
+            throw sshError
+        }
+        guard pendingTransport === transport else { throw Self.cancelled }
+
+        // Connect to the SSH server
+        statusMessage = "Establishing SSH session..."
         let verifier = HostKeyVerifier(
             saved: connection.trustedHostKey.map { HostKey(blob: $0) },
             transport: transport
@@ -198,7 +205,7 @@ class SSHManager: ObservableObject {
             sshClient = try await SSHClient.connect(
                 host: connection.serverIP,
                 port: connection.port,
-                authenticationMethod: authMethod,
+                authenticationMethod: privateKey.authentication(username: connection.username),
                 hostKeyValidator: .custom(verifier),
                 reconnect: .never,
                 channelHandlers: [transport]
@@ -211,6 +218,8 @@ class SSHManager: ObservableObject {
                 sshError = .hostKeyNotTrusted
             case HostKeyVerifier.Refusal.changed(let saved, let offered):
                 sshError = .hostKeyChanged(saved: saved, offered: offered)
+            case SSHClientError.allAuthenticationOptionsFailed:
+                sshError = .authenticationFailed(Self.keyRefused(privateKey))
             default:
                 sshError = .connectionFailed(error.localizedDescription)
             }
@@ -223,7 +232,7 @@ class SSHManager: ObservableObject {
         // `disconnect()` was called while the handshake was finishing.
         guard pendingTransport === transport else {
             transport.close()
-            throw SSHError.connectionFailed("The connection was cancelled")
+            throw Self.cancelled
         }
         pendingTransport = nil
 
@@ -294,6 +303,14 @@ class SSHManager: ObservableObject {
                 }
             }
         }
+    }
+
+    /// Why a server may have turned the user's key down.
+    private static func keyRefused(_ key: SSHPrivateKey) -> String {
+        let reason = "the server did not accept this key for this username."
+        guard case .rsa = key else { return reason }
+        // Citadel signs RSA logins with SHA-1 (`ssh-rsa`) only
+        return reason + " Servers with OpenSSH 8.8 or later refuse RSA keys from this app; use an Ed25519 or ECDSA key."
     }
 
     // MARK: - Host Key Verification
@@ -380,277 +397,6 @@ class SSHManager: ObservableObject {
             send(Data(reply.utf8))
         }
         scheduleRender()
-    }
-
-    // MARK: - Key Parsing
-
-    /// A private key decoded from its text form. Internal rather than private
-    /// so the unit tests can assert on the decoded key material.
-    enum ParsedPrivateKey {
-        case ed25519(Curve25519.Signing.PrivateKey)
-        case rsa(Insecure.RSA.PrivateKey)
-    }
-
-    /// Builds the Citadel authentication method for a private key string.
-    private static func parsePrivateKey(from keyString: String, username: String) throws -> SSHAuthenticationMethod {
-        switch try parsePrivateKey(keyString) {
-        case .ed25519(let key): return .ed25519(username: username, privateKey: key)
-        case .rsa(let key): return .rsa(username: username, privateKey: key)
-        }
-    }
-
-    /// Parses a private key string. Supports:
-    /// - OpenSSH Ed25519: -----BEGIN OPENSSH PRIVATE KEY----- (ssh-ed25519)
-    /// - OpenSSH RSA: -----BEGIN OPENSSH PRIVATE KEY----- (ssh-rsa)
-    /// - PEM RSA (PKCS#1): -----BEGIN RSA PRIVATE KEY-----
-    static func parsePrivateKey(_ keyString: String) throws -> ParsedPrivateKey {
-        let trimmed = keyString.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        // OpenSSH format — detect key type from the binary content
-        if trimmed.hasPrefix("-----BEGIN OPENSSH PRIVATE KEY-----") {
-            let keyData = try pemToDER(trimmed)
-            let keyType = try detectOpenSSHKeyType(keyData)
-
-            switch keyType {
-            case .ed25519:
-                return .ed25519(try parseOpenSSHEd25519(keyData))
-            case .rsa:
-                return .rsa(try Insecure.RSA.PrivateKey(sshRsa: trimmed))
-            case .unknown(let name):
-                throw SSHError.keyParsingFailed("Unsupported key type: \(name)")
-            }
-        }
-
-        // PEM PKCS#1 RSA format
-        if trimmed.hasPrefix("-----BEGIN RSA PRIVATE KEY-----") {
-            let derData = try pemToDER(trimmed)
-            return .rsa(try parseRSAPKCS1DER(derData))
-        }
-
-        throw SSHError.keyParsingFailed("Unsupported key format. Use OpenSSH or PEM RSA format.")
-    }
-
-    /// Key types found in OpenSSH private key files
-    private enum OpenSSHKeyType {
-        case ed25519
-        case rsa
-        case unknown(String)
-    }
-
-    /// Reads the algorithm name from the public-key blob of an openssh-key-v1
-    /// container. Walks the structure with bounds checks rather than scanning
-    /// the bytes for a marker, so short or malformed input throws instead of
-    /// crashing, and an unsupported algorithm is reported by name.
-    private static func detectOpenSSHKeyType(_ data: Data) throws -> OpenSSHKeyType {
-        let bytes = Array(data)
-        let magic = Array("openssh-key-v1\0".utf8)
-        guard bytes.count > magic.count, bytes[0..<magic.count].elementsEqual(magic) else {
-            throw SSHError.keyParsingFailed("Invalid OpenSSH key magic")
-        }
-        var offset = magic.count
-        _ = try readOpenSSHString(bytes: bytes, offset: &offset)  // ciphername
-        _ = try readOpenSSHString(bytes: bytes, offset: &offset)  // kdfname
-        _ = try readOpenSSHString(bytes: bytes, offset: &offset)  // kdfoptions
-        guard offset + 4 <= bytes.count else {
-            throw SSHError.keyParsingFailed("Truncated key data")
-        }
-        offset += 4  // number of keys
-        let publicBlob = try readOpenSSHString(bytes: bytes, offset: &offset)
-        var blobOffset = 0
-        let name = try readOpenSSHString(bytes: publicBlob, offset: &blobOffset)
-        switch String(decoding: name, as: UTF8.self) {
-        case "ssh-ed25519": return .ed25519
-        case "ssh-rsa": return .rsa
-        case let other: return .unknown(other)
-        }
-    }
-
-    /// Parses an OpenSSH Ed25519 private key and returns a Curve25519.Signing.PrivateKey.
-    /// OpenSSH format: "openssh-key-v1\0" + cipher + kdf + keys...
-    private static func parseOpenSSHEd25519(_ data: Data) throws -> Curve25519.Signing.PrivateKey {
-        let bytes = Array(data)
-        var offset = 0
-
-        // Verify magic: "openssh-key-v1\0"
-        let magic = "openssh-key-v1\0"
-        let magicBytes = Array(magic.utf8)
-        guard bytes.count > magicBytes.count,
-            Array(bytes[0..<magicBytes.count]) == magicBytes
-        else {
-            throw SSHError.keyParsingFailed("Invalid OpenSSH key magic")
-        }
-        offset = magicBytes.count
-
-        // Skip ciphername (string)
-        _ = try readOpenSSHString(bytes: bytes, offset: &offset)
-        // Skip kdfname (string)
-        _ = try readOpenSSHString(bytes: bytes, offset: &offset)
-        // Skip kdfoptions (string)
-        _ = try readOpenSSHString(bytes: bytes, offset: &offset)
-
-        // Number of keys (uint32)
-        guard offset + 4 <= bytes.count else {
-            throw SSHError.keyParsingFailed("Truncated key data")
-        }
-        offset += 4  // skip number of keys
-
-        // Skip public key blob (string)
-        _ = try readOpenSSHString(bytes: bytes, offset: &offset)
-
-        // Private key section (string containing the actual key data)
-        let privateSection = try readOpenSSHString(bytes: bytes, offset: &offset)
-        var privOffset = 0
-
-        // Two uint32 check integers (must match)
-        guard privateSection.count >= 8 else {
-            throw SSHError.keyParsingFailed("Private section too short")
-        }
-        let check1 = readUInt32(privateSection, offset: &privOffset)
-        let check2 = readUInt32(privateSection, offset: &privOffset)
-        guard check1 == check2 else {
-            throw SSHError.keyParsingFailed(
-                "Check integers mismatch — key may be encrypted. Encrypted keys are not supported.")
-        }
-
-        // Key type string (e.g. "ssh-ed25519")
-        _ = try readOpenSSHString(bytes: privateSection, offset: &privOffset)
-
-        // Ed25519 public key (32 bytes, as a string)
-        _ = try readOpenSSHString(bytes: privateSection, offset: &privOffset)
-
-        // Ed25519 private key (64 bytes: 32-byte seed + 32-byte public key)
-        let privKeyData = try readOpenSSHString(bytes: privateSection, offset: &privOffset)
-        guard privKeyData.count == 64 else {
-            throw SSHError.keyParsingFailed("Ed25519 private key should be 64 bytes, got \(privKeyData.count)")
-        }
-
-        // The first 32 bytes are the seed (actual private key)
-        let seed = Array(privKeyData[0..<32])
-        return try Curve25519.Signing.PrivateKey(rawRepresentation: seed)
-    }
-
-    /// Reads an OpenSSH "string" (uint32 length + data)
-    private static func readOpenSSHString(bytes: [UInt8], offset: inout Int) throws -> [UInt8] {
-        guard offset + 4 <= bytes.count else {
-            throw SSHError.keyParsingFailed("Truncated string length")
-        }
-        var lenOffset = offset
-        let length = Int(readUInt32(bytes, offset: &lenOffset))
-        offset = lenOffset
-        guard offset + length <= bytes.count else {
-            throw SSHError.keyParsingFailed("String data exceeds buffer (length=\(length))")
-        }
-        let data = Array(bytes[offset..<(offset + length)])
-        offset += length
-        return data
-    }
-
-    /// Reads a big-endian uint32
-    private static func readUInt32(_ bytes: [UInt8], offset: inout Int) -> UInt32 {
-        let value =
-            UInt32(bytes[offset]) << 24
-            | UInt32(bytes[offset + 1]) << 16
-            | UInt32(bytes[offset + 2]) << 8
-            | UInt32(bytes[offset + 3])
-        offset += 4
-        return value
-    }
-
-    /// Strips PEM headers/footers and base64-decodes to raw DER bytes
-    private static func pemToDER(_ pem: String) throws -> Data {
-        let lines = pem.components(separatedBy: "\n")
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.hasPrefix("-----") && !$0.isEmpty }
-        let base64 = lines.joined()
-        guard let data = Data(base64Encoded: base64) else {
-            throw SSHError.keyParsingFailed("Invalid base64 encoding in PEM key")
-        }
-        return data
-    }
-
-    /// Parses a PKCS#1 DER-encoded RSA private key and extracts modulus, publicExponent, privateExponent.
-    /// PKCS#1 RSAPrivateKey ::= SEQUENCE { version, modulus, publicExponent, privateExponent, ... }
-    private static func parseRSAPKCS1DER(_ data: Data) throws -> Insecure.RSA.PrivateKey {
-        let bytes = Array(data)
-        var offset = 0
-
-        // Parse outer SEQUENCE
-        guard offset < bytes.count, bytes[offset] == 0x30 else {
-            throw SSHError.keyParsingFailed("Expected SEQUENCE tag")
-        }
-        offset += 1
-        _ = try readDERLength(bytes: bytes, offset: &offset)
-
-        // Skip version INTEGER (should be 0)
-        let _ = try readDERInteger(bytes: bytes, offset: &offset)
-
-        // Read modulus (n)
-        let modulusBytes = try readDERInteger(bytes: bytes, offset: &offset)
-
-        // Read publicExponent (e)
-        let pubExpBytes = try readDERInteger(bytes: bytes, offset: &offset)
-
-        // Read privateExponent (d)
-        let privExpBytes = try readDERInteger(bytes: bytes, offset: &offset)
-
-        // Create BIGNUMs from raw bytes
-        let modulus = CCryptoBoringSSL_BN_bin2bn(modulusBytes, modulusBytes.count, nil)!
-        let publicExponent = CCryptoBoringSSL_BN_bin2bn(pubExpBytes, pubExpBytes.count, nil)!
-        let privateExponent = CCryptoBoringSSL_BN_bin2bn(privExpBytes, privExpBytes.count, nil)!
-
-        return Insecure.RSA.PrivateKey(
-            privateExponent: privateExponent,
-            publicExponent: publicExponent,
-            modulus: modulus
-        )
-    }
-
-    /// Reads a DER length field
-    private static func readDERLength(bytes: [UInt8], offset: inout Int) throws -> Int {
-        guard offset < bytes.count else {
-            throw SSHError.keyParsingFailed("Unexpected end of DER data")
-        }
-        let first = bytes[offset]
-        offset += 1
-
-        if first < 0x80 {
-            return Int(first)
-        }
-
-        let numLengthBytes = Int(first & 0x7F)
-        guard numLengthBytes > 0, offset + numLengthBytes <= bytes.count else {
-            throw SSHError.keyParsingFailed("Invalid DER length encoding")
-        }
-
-        var length = 0
-        for i in 0..<numLengthBytes {
-            length = (length << 8) | Int(bytes[offset + i])
-        }
-        offset += numLengthBytes
-        return length
-    }
-
-    /// Reads a DER INTEGER and returns the raw unsigned bytes (leading zero stripped)
-    private static func readDERInteger(bytes: [UInt8], offset: inout Int) throws -> [UInt8] {
-        guard offset < bytes.count, bytes[offset] == 0x02 else {
-            throw SSHError.keyParsingFailed("Expected INTEGER tag")
-        }
-        offset += 1
-
-        let length = try readDERLength(bytes: bytes, offset: &offset)
-        guard offset + length <= bytes.count else {
-            throw SSHError.keyParsingFailed("INTEGER exceeds available data")
-        }
-
-        var intBytes = Array(bytes[offset..<(offset + length)])
-        offset += length
-
-        // Strip leading zero byte used for positive sign in ASN.1
-        if intBytes.first == 0x00 && intBytes.count > 1 {
-            intBytes.removeFirst()
-        }
-
-        return intBytes
     }
 
     // MARK: - Cleanup

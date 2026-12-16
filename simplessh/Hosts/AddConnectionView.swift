@@ -42,6 +42,12 @@ struct AddConnectionView: View {
     /// SSH private key content
     @State private var sshKey: String = ""
 
+    /// Passphrase of the pasted key, when it has one
+    @State private var passphrase: String = ""
+
+    /// The save in progress: reading a protected key takes a moment
+    @State private var saving: Task<Void, Never>?
+
     /// SSH port number (default: 22)
     @State private var port: String = "22"
 
@@ -76,8 +82,10 @@ struct AddConnectionView: View {
                     saveButton
                 }
                 .padding()
+                .disabled(saving != nil)
             }
             .background(gradientBackground)
+            .onDisappear { saving?.cancel() }
             .navigationTitle(isEditing ? "Edit Connection" : "New Connection")
             .navigationBarTitleDisplayMode(.inline)
             .onAppear {
@@ -185,9 +193,26 @@ struct AddConnectionView: View {
                         .stroke(Color.primary.opacity(0.2), lineWidth: 1)
                 )
 
-            Text(isEditing ? "Leave empty to keep existing key" : "Paste your SSH private key (PEM format)")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            Text(
+                isEditing
+                    ? "Leave empty to keep existing key"
+                    : "Paste your SSH private key, including its first and last lines"
+            )
+            .font(.caption)
+            .foregroundStyle(.secondary)
+
+            if SSHPrivateKey.isEncrypted(sshKey) {
+                InputFieldView(
+                    icon: "lock.fill",
+                    placeholder: "Key Passphrase",
+                    text: $passphrase,
+                    isSecure: true
+                )
+
+                Text("This key is protected. Its passphrase is stored in the Keychain with it.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
 
             // Biometric authentication toggle
             if KeychainManager.shared.isBiometricAuthenticationAvailable() {
@@ -211,12 +236,18 @@ struct AddConnectionView: View {
     /// Save button with glass effect
     private var saveButton: some View {
         Button(action: saveConnection) {
-            Label(isEditing ? "Update Connection" : "Save Connection", systemImage: "checkmark.circle.fill")
-                .font(.headline)
-                .foregroundStyle(colorScheme == .dark ? Color.primary : Color.white)
-                .frame(maxWidth: .infinity)
-                .frame(height: 56)
-                .glassEffect(.regular.tint(.blue.opacity(colorScheme == .dark ? 1.0 : 0.8)).interactive(), in: .capsule)
+            Group {
+                if saving != nil {
+                    ProgressView()
+                } else {
+                    Label(isEditing ? "Update Connection" : "Save Connection", systemImage: "checkmark.circle.fill")
+                }
+            }
+            .font(.headline)
+            .foregroundStyle(colorScheme == .dark ? Color.primary : Color.white)
+            .frame(maxWidth: .infinity)
+            .frame(height: 56)
+            .glassEffect(.regular.tint(.blue.opacity(colorScheme == .dark ? 1.0 : 0.8)).interactive(), in: .capsule)
         }
         .padding(.top)
     }
@@ -291,16 +322,47 @@ struct AddConnectionView: View {
             return
         }
 
+        // An empty key field keeps the stored key
+        guard !sshKey.isEmpty else {
+            store(host: host, port: portNumber, key: nil)
+            return
+        }
+
+        let isEncrypted = SSHPrivateKey.isEncrypted(sshKey)
+        guard !isEncrypted || !passphrase.isEmpty else {
+            showError(message: "Please enter the key's passphrase")
+            return
+        }
+
+        // Read the key now, so that a wrong passphrase or an unusable key shows
+        // up here and not at the first connection.
+        let key = StoredSSHKey(sshKey, passphrase: isEncrypted ? passphrase : nil)
+        saving = Task {
+            defer { saving = nil }
+            do {
+                _ = try await SSHPrivateKey.read(key)
+            } catch {
+                if !Task.isCancelled { showError(message: error.localizedDescription) }
+                return
+            }
+            // Cancel was tapped or the sheet was closed
+            guard !Task.isCancelled else { return }
+            store(host: host, port: portNumber, key: key)
+        }
+    }
+
+    /// Writes the host and its key, and closes the form. `key` is nil only when
+    /// editing a host without replacing its key.
+    private func store(host: String, port portNumber: Int, key: StoredSSHKey?) {
         do {
             if let connection = connectionToEdit {
-                // An empty key field keeps the stored key
-                try modelContext.updateHost(connection, key: sshKey.isEmpty ? nil : sshKey, keyStore: keyStore) {
+                try modelContext.updateHost(connection, key: key, keyStore: keyStore) {
                     $0.name = connectionName
                     $0.setEndpoint(serverIP: host, port: portNumber)
                     $0.username = username
                     $0.requiresBiometric = requireBiometric
                 }
-            } else {
+            } else if let key {
                 let connection = SSHConnection(
                     name: connectionName,
                     serverIP: host,
@@ -308,7 +370,7 @@ struct AddConnectionView: View {
                     port: portNumber,
                     requiresBiometric: requireBiometric
                 )
-                try modelContext.addHost(connection, key: sshKey, keyStore: keyStore)
+                try modelContext.addHost(connection, key: key, keyStore: keyStore)
             }
         } catch {
             showError(message: error.localizedDescription)
@@ -387,6 +449,9 @@ struct InputFieldView: View {
     /// Text autocapitalization style
     var autocapitalization: TextInputAutocapitalization = .sentences
 
+    /// Hides what is typed (for a passphrase)
+    var isSecure: Bool = false
+
     /// Current color scheme for adaptive styling
     @Environment(\.colorScheme) private var colorScheme
 
@@ -397,15 +462,21 @@ struct InputFieldView: View {
                 .foregroundStyle(colorScheme == .dark ? Color.white.opacity(0.8) : Color.accentColor.opacity(0.8))
                 .frame(width: 24)
 
-            TextField(placeholder, text: $text)
-                .textFieldStyle(.plain)
-                .foregroundStyle(.primary)
-                .keyboardType(keyboardType)
-                .textInputAutocapitalization(autocapitalization)
-                .autocorrectionDisabled()
-                // The caret uses the tint. The default blue disappears on the
-                // blue glass below.
-                .tint(.primary)
+            Group {
+                if isSecure {
+                    SecureField(placeholder, text: $text)
+                } else {
+                    TextField(placeholder, text: $text)
+                }
+            }
+            .textFieldStyle(.plain)
+            .foregroundStyle(.primary)
+            .keyboardType(keyboardType)
+            .textInputAutocapitalization(autocapitalization)
+            .autocorrectionDisabled()
+            // The caret uses the tint. The default blue disappears on the
+            // blue glass below.
+            .tint(.primary)
         }
         .padding()
         .frame(height: 56)

@@ -51,38 +51,40 @@ final class HostStorageTests {
     @Test func addingAHostWritesItAndItsKey() throws {
         let container = try open()
         let connection = host()
-        try container.mainContext.addHost(connection, key: "key", keyStore: store)
+        try container.mainContext.addHost(connection, key: .init("key"), keyStore: store)
         #expect(try hostsOnDisk().map(\.id) == [connection.id])
-        #expect(store.keys == [connection.id.uuidString: "key"])
+        #expect(store.keys == [connection.id.uuidString: .init("key")])
         #expect(store.biometricFlags == [connection.id.uuidString: true])
     }
 
     @Test func changingAHostWritesItAndKeepsTheKey() throws {
         let container = try open()
         let connection = host()
-        try container.mainContext.addHost(connection, key: "key", keyStore: store)
+        try container.mainContext.addHost(connection, key: .init("key"), keyStore: store)
         try container.mainContext.updateHost(connection, key: nil, keyStore: store) { $0.name = "renamed" }
         #expect(try hostsOnDisk().map(\.name) == ["renamed"])
-        #expect(store.keys == [connection.id.uuidString: "key"])
+        #expect(store.keys == [connection.id.uuidString: .init("key")])
     }
 
     @Test func changingAHostCanReplaceTheKey() throws {
         let container = try open()
         let connection = host()
-        try container.mainContext.addHost(connection, key: "key", keyStore: store)
-        try container.mainContext.updateHost(connection, key: "new", keyStore: store) { $0.requiresBiometric = false }
-        #expect(store.keys == [connection.id.uuidString: "new"])
+        try container.mainContext.addHost(connection, key: .init("key"), keyStore: store)
+        try container.mainContext.updateHost(connection, key: .init("new"), keyStore: store) {
+            $0.requiresBiometric = false
+        }
+        #expect(store.keys == [connection.id.uuidString: .init("new")])
         #expect(store.biometricFlags == [connection.id.uuidString: false])
     }
 
     @Test func deletingAHostRemovesItAndItsKey() throws {
         let container = try open()
         let (kept, deleted) = (host("kept"), host("deleted"))
-        try container.mainContext.addHost(kept, key: "a", keyStore: store)
-        try container.mainContext.addHost(deleted, key: "b", keyStore: store)
+        try container.mainContext.addHost(kept, key: .init("a"), keyStore: store)
+        try container.mainContext.addHost(deleted, key: .init("b"), keyStore: store)
         try container.mainContext.deleteHost(deleted, keyStore: store)
         #expect(try hostsOnDisk().map(\.name) == ["kept"])
-        #expect(store.keys == [kept.id.uuidString: "a"])
+        #expect(store.keys == [kept.id.uuidString: .init("a")])
     }
 
     // MARK: - Failures
@@ -91,7 +93,7 @@ final class HostStorageTests {
         _ = try open()  // a read-only store has to exist already
         let readOnly = try open(allowsSave: false)
         #expect(throws: HostStorageError.self) {
-            try readOnly.mainContext.addHost(host(), key: "key", keyStore: store)
+            try readOnly.mainContext.addHost(host(), key: .init("key"), keyStore: store)
         }
         #expect(store.keys.isEmpty)
         #expect(try readOnly.mainContext.fetch(FetchDescriptor<SSHConnection>()).isEmpty)
@@ -101,7 +103,7 @@ final class HostStorageTests {
         let container = try open()
         store.refusesKeys = true
         #expect(throws: HostStorageError.self) {
-            try container.mainContext.addHost(host(), key: "key", keyStore: store)
+            try container.mainContext.addHost(host(), key: .init("key"), keyStore: store)
         }
         #expect(try container.mainContext.fetch(FetchDescriptor<SSHConnection>()).isEmpty)
     }
@@ -109,25 +111,25 @@ final class HostStorageTests {
     @Test func aHostWhoseNewKeyCannotBeStoredIsNotChanged() throws {
         let container = try open()
         let connection = host()
-        try container.mainContext.addHost(connection, key: "key", keyStore: store)
+        try container.mainContext.addHost(connection, key: .init("key"), keyStore: store)
         store.refusesKeys = true
         #expect(throws: HostStorageError.self) {
-            try container.mainContext.updateHost(connection, key: "new", keyStore: store) { $0.name = "renamed" }
+            try container.mainContext.updateHost(connection, key: .init("new"), keyStore: store) { $0.name = "renamed" }
         }
         #expect(connection.name == "test")
-        #expect(store.keys == [connection.id.uuidString: "key"])
+        #expect(store.keys == [connection.id.uuidString: .init("key")])
     }
 
     @Test func aHostThatCannotBeDeletedKeepsItsKey() throws {
         let connection = host()
         let identifier = connection.id.uuidString
-        try open().mainContext.addHost(connection, key: "key", keyStore: store)
+        try open().mainContext.addHost(connection, key: .init("key"), keyStore: store)
         let readOnly = try open(allowsSave: false)
         let stored = try #require(try readOnly.mainContext.fetch(FetchDescriptor<SSHConnection>()).first)
         #expect(throws: HostStorageError.self) {
             try readOnly.mainContext.deleteHost(stored, keyStore: store)
         }
-        #expect(store.keys == [identifier: "key"])
+        #expect(store.keys == [identifier: .init("key")])
         #expect(try readOnly.mainContext.fetch(FetchDescriptor<SSHConnection>()).map(\.name) == ["test"])
     }
 }
