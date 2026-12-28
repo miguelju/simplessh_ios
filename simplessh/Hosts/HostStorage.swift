@@ -38,7 +38,7 @@ extension ModelContext {
         do {
             try save()
         } catch {
-            rollback()
+            undoChanges()
             keyStore.deleteSSHKey(for: identifier)
             throw HostStorageError.hostNotSaved(error)
         }
@@ -56,14 +56,14 @@ extension ModelContext {
                 keyStore.storeSSHKey(
                     key, for: connection.id.uuidString, requireBiometric: connection.requiresBiometric)
             else {
-                rollback()
+                undoChanges()
                 throw HostStorageError.keyNotStored
             }
         }
         do {
             try save()
         } catch {
-            rollback()
+            undoChanges()
             throw HostStorageError.hostNotSaved(error)
         }
     }
@@ -76,9 +76,18 @@ extension ModelContext {
         do {
             try save()
         } catch {
-            rollback()
+            undoChanges()
             throw HostStorageError.hostNotSaved(error)
         }
         keyStore.deleteSSHKey(for: identifier)
+    }
+
+    /// Drops every unsaved change. On iOS 26 `rollback()` alone leaves the
+    /// changed values in place, and the next fetch still returns a host that was
+    /// not added or misses one that was not deleted. Only that fetch brings the
+    /// context back to what is on disk, so it is made here. iOS 27 does not need it.
+    private func undoChanges() {
+        rollback()
+        _ = try? fetch(FetchDescriptor<SSHConnection>())
     }
 }

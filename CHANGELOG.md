@@ -46,6 +46,9 @@ item ids (A1, B3, …) refer to [`ROADMAP.md`](ROADMAP.md).
   the tests; `README.md` documents the command.
 
 ### Fixed
+- On iOS 26, a change that could not be saved still showed in the app: a host that
+  was not added stayed in the list, one that was not deleted disappeared, and an
+  edited host kept its new details.
 - A host saved just before the app was killed could be lost while its private
   key stayed in the Keychain. Adding, editing and deleting a host are now written
   to disk straight away. If a new host cannot be saved, its key is removed and

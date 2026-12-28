@@ -126,6 +126,8 @@ left its key in the Keychain.
   removed again.
 - **Update** puts the details back if either write fails. A key that was already
   replaced stays replaced.
+- Every failure path undoes its change with `undoChanges()`, not `rollback()`: on
+  iOS 26 a rollback only shows after the next fetch, which `undoChanges()` makes.
 - **Delete** removes the host first and the key only once the host is gone from
   disk, so a failure leaves a host that still works.
 

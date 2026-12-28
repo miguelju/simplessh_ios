@@ -29,6 +29,10 @@ xcodebuild -project simplessh.xcodeproj -scheme simplessh -sdk iphonesimulator \
 xcrun swift format format --in-place --recursive simplessh simplesshTests
 ```
 
+`name=iPhone 17` picks the newest installed iOS. CI's image has iOS 26.5, and
+SwiftData differs between 26 and 27, so before pushing also run the tests with
+`OS=26.5` added to the destination.
+
 Packages are pinned by the committed `Package.resolved`. CI
 (`.github/workflows/ci.yml`) runs the test command above on GitHub's hosted
 `macos-26` image with Xcode 26.6 for every PR and push to `main`; docs-only
