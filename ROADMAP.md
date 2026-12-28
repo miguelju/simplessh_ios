@@ -210,19 +210,19 @@ Tests and CI so that phases C–E can be reviewed on behaviour, not on faith.
   and the RSA keys did only with `ssh-rsa` allowed there (C7). The form was
   checked in the simulator. Not checked on a physical iPhone.
 
-- [ ] **C3 · Single biometric prompt** (S)
+- [x] **C3 · Single biometric prompt** (S)
   `SSHTerminalView.connectToServer` runs `authenticateUserWithPasscode`,
   then `retrieveSSHKey` creates a fresh `LAContext`, so the user is prompted
   twice. Reuse one context for both, or drop the explicit check and pass the
   reason via the context used by the Keychain query.
   *Done when:* verified on a physical device: one Face ID prompt per connect.
-  *Code done 2026-12-28, device check pending:*
+  *Done 2026-12-28:*
   `KeychainManager.retrieveSSHKey(for:authenticating:)` authenticates and reads the
   item with one `LAContext`; the check in `SSHTerminalView` is gone. The check
   itself was kept, because the stored item is not always protected (C8). Tests
   cover that the app asks once, only when required, and what cancelling and
-  disconnecting do. The simulator does not enforce the item's protection, so it
-  cannot show whether the Keychain prompts again.
+  disconnecting do. The simulator does not enforce the item's protection, so the
+  single prompt was checked on a physical iPhone.
 
 - [ ] **C4 · Keychain read off the main actor** (S)
   `SecItemCopyMatching` with biometric access control blocks the main thread

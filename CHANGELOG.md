@@ -46,6 +46,9 @@ item ids (A1, B3, …) refer to [`ROADMAP.md`](ROADMAP.md).
   the tests; `README.md` documents the command.
 
 ### Fixed
+- The Face ID switch in the host form looked on when it was off, and its track
+  vanished when it was on, because it was blue on a blue row. It is now green
+  when on and grey when off, with "On" or "Off" written beside it.
 - On iOS 26, a change that could not be saved still showed in the app: a host that
   was not added stayed in the list, one that was not deleted disappeared, and an
   edited host kept its new details.

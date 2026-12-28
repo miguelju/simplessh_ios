@@ -220,15 +220,20 @@ struct AddConnectionView: View {
                     HStack(spacing: 8) {
                         Image(systemName: biometricType == "Face ID" ? "faceid" : "touchid")
                         Text("Require \(biometricType)")
+                        Spacer()
+                        Text(requireBiometric ? "On" : "Off")
+                            .fontWeight(.semibold)
                     }
                     .font(.subheadline)
                     .foregroundStyle(.primary)
                 }
-                .tint(.blue)
+                // Not blue like the fields: on a blue row the track vanished when
+                // the switch was on and lit up when it was off.
+                .tint(.green)
+                // Without "On" or "Off": VoiceOver reads the switch's own state
+                .accessibilityLabel("Require \(biometricType)")
                 .padding()
-                .glassEffect(
-                    .regular.tint(.blue.opacity(colorScheme == .dark ? 1.0 : 0.2)).interactive(),
-                    in: .rect(cornerRadius: 12))
+                .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 12))
             }
         }
     }
