@@ -142,11 +142,11 @@ Connect flow:
 
 ```
 connectToServer()
- ├─ if requiresBiometric: KeychainManager.authenticateUserWithPasscode(reason)
- │     LAContext.evaluatePolicy(.deviceOwnerAuthentication)   ← Face ID / passcode
  ├─ sshManager.connect(to:keyStore:)          ← keyStore comes from the view's environment
  │   ├─ terminal.reset(); render
- │   ├─ keyStore.retrieveSSHKey(id)          ← Keychain SecItemCopyMatching; may prompt again (roadmap C3)
+ │   ├─ await keyStore.retrieveSSHKey(id, authenticating: reason if requiresBiometric)   ← see Keychain
+ │   │     LAContext.evaluatePolicy(.deviceOwnerAuthentication)   ← Face ID / passcode, only with a reason
+ │   │     SecItemCopyMatching with the same LAContext
  │   ├─ await SSHPrivateKey.read() → SSHAuthenticationMethod (see Key parsing; `disconnect()` can end the attempt here)
  │   ├─ SSHClient.connect(host, port, authenticationMethod, hostKeyValidator: .custom(verifier), reconnect: .never,
  │   │                    channelHandlers: [transport])          ← see Host-key verification
@@ -300,13 +300,14 @@ gains a key of a type earlier in that list shows up as a changed key.
 ## Key storage
 
 Views and `SSHManager` reach private keys only through the `KeyStore` protocol
-(`storeSSHKey(_:for:requireBiometric:)`, `retrieveSSHKey(for:)`,
+(`storeSSHKey(_:for:requireBiometric:)`, `retrieveSSHKey(for:authenticating:)`,
 `deleteSSHKey(for:)`, keyed by the host's UUID string). Views take it from the
 `\.keyStore` environment entry, whose default is `KeychainManager.shared`;
 `SSHTerminalView` passes it into `connect(to:keyStore:)`. Tests inject
-`InMemoryKeyStore`. Biometric helpers (`authenticateUserWithPasscode`,
-`biometricType`, `isBiometricAuthenticationAvailable`) are LocalAuthentication
-wrappers on `KeychainManager` and are still called directly (roadmap C3).
+`InMemoryKeyStore`. A failed read throws `KeyStoreError`, which tells a missing key
+from a cancelled Face ID prompt. `biometricType` and
+`isBiometricAuthenticationAvailable`, which the host form uses for its switch, are
+called on `KeychainManager` directly.
 
 The store holds a `StoredSSHKey`: the key text as pasted and its passphrase, if any.
 Both go into one Keychain item, so reading them asks for Face ID once. Without a
@@ -320,8 +321,15 @@ JSON.
 item carries `SecAccessControl(kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
 [.biometryCurrentSet, .or, .devicePasscode])`; otherwise plain
 `WhenUnlockedThisDeviceOnly`. Items are device-only (no iCloud sync). Storing
-deletes any existing item first. `retrieveSSHKey` attaches an `LAContext`, so
-the read itself can prompt.
+deletes any existing item first.
+
+`retrieveSSHKey` asks for Face ID or the passcode when the host requires it, then
+reads the item with the same `LAContext`, so a protected item accepts that
+authentication instead of prompting again. Do not drop the first step and leave the
+prompt to the item: changing a host's Face ID switch does not rewrite the stored
+item (roadmap C8), so for a host whose switch was turned on later it is the only
+check. The simulator hands out protected items without asking, so only a device
+shows how many prompts there are.
 
 ## Tests
 

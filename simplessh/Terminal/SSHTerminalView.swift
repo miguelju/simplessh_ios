@@ -232,26 +232,12 @@ struct SSHTerminalView: View {
 
     // MARK: - SSH Actions
 
-    /// Connects to the SSH server with biometric authentication
+    /// Connects to the SSH server
     private func connectToServer() async {
         isAuthenticating = true
 
         do {
-            // Authenticate with biometrics if required
-            if connection.requiresBiometric {
-                let authenticated = await KeychainManager.shared.authenticateUserWithPasscode(
-                    reason: "Authenticate to access SSH key for \(connection.name)"
-                )
-
-                guard authenticated else {
-                    errorMessage = "Authentication required to access SSH key"
-                    showError = true
-                    isAuthenticating = false
-                    return
-                }
-            }
-
-            // Connect to SSH server
+            // Connect to SSH server; asks for Face ID if the host requires it
             try await sshManager.connect(to: connection, keyStore: keyStore)
 
             // Update last used date

@@ -20,8 +20,10 @@ struct SSHManagerTests {
         foreground: .white, background: .black,
         font: .system(size: 12), boldFont: .system(size: 12).bold())
 
-    private func host(port: Int = 22) -> SSHConnection {
-        SSHConnection(name: "test", serverIP: "127.0.0.1", username: "nobody", port: port, requiresBiometric: false)
+    private func host(port: Int = 22, requiresBiometric: Bool = false) -> SSHConnection {
+        SSHConnection(
+            name: "test", serverIP: "127.0.0.1", username: "nobody", port: port,
+            requiresBiometric: requiresBiometric)
     }
 
     private func connectError(
@@ -45,8 +47,8 @@ struct SSHManagerTests {
         let manager = SSHManager(renderTheme: theme)
         let store = InMemoryKeyStore()
         let error = await connectError(manager, host(), store)
-        guard case .keyParsingFailed(let reason)? = error else {
-            Issue.record("expected keyParsingFailed, got \(String(describing: error))")
+        guard case .keyUnavailable(let reason)? = error else {
+            Issue.record("expected keyUnavailable, got \(String(describing: error))")
             return
         }
         #expect(reason.contains("No key found"))
@@ -85,6 +87,46 @@ struct SSHManagerTests {
         }
         #expect(manager.statusMessage == "Connection failed")
         #expect(!manager.isConnected)
+    }
+
+    // MARK: - Face ID
+
+    /// Port 1 has no listener: the attempt gets past the key and no further.
+    @Test(arguments: [true, false])
+    func connectAsksOnceAndOnlyIfTheHostRequiresIt(requiresBiometric: Bool) async {
+        let store = InMemoryKeyStore()
+        let connection = host(port: 1, requiresBiometric: requiresBiometric)
+        // Stored without protection, as for a host whose switch was turned on later
+        store.storeSSHKey(
+            .init(TestKeys.opensshEd25519(Curve25519.Signing.PrivateKey())),
+            for: connection.id.uuidString, requireBiometric: false)
+        _ = await connectError(SSHManager(renderTheme: theme), connection, store)
+        #expect(store.retrievals == [requiresBiometric ? "Authenticate to access SSH key for test" : nil])
+    }
+
+    @Test func cancellingFaceIDEndsTheAttemptWithAReason() async {
+        let manager = SSHManager(renderTheme: theme)
+        let store = InMemoryKeyStore()
+        let connection = host(port: 1, requiresBiometric: true)
+        store.storeSSHKey(.init("key"), for: connection.id.uuidString, requireBiometric: true)
+        store.refusesAuthentication = true
+        let error = await connectError(manager, connection, store)
+        #expect(error?.localizedDescription == "Authentication required to access SSH key")
+        #expect(manager.statusMessage == "Failed to retrieve SSH key")
+        #expect(!manager.isConnected)
+    }
+
+    @Test func disconnectingDuringFaceIDEndsTheAttempt() async {
+        let manager = SSHManager(renderTheme: theme)
+        let store = InMemoryKeyStore()
+        let connection = host(port: 1, requiresBiometric: true)
+        store.storeSSHKey(
+            .init(TestKeys.opensshEd25519(Curve25519.Signing.PrivateKey())),
+            for: connection.id.uuidString, requireBiometric: true)
+        store.whileAuthenticating = { manager.disconnect() }
+        let error = await connectError(manager, connection, store)
+        #expect(error?.localizedDescription.contains("cancelled") == true)
+        #expect(manager.statusMessage == "Disconnected")
     }
 
     // MARK: - Render theme seam

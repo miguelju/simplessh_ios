@@ -216,6 +216,13 @@ Tests and CI so that phases C–E can be reviewed on behaviour, not on faith.
   twice. Reuse one context for both, or drop the explicit check and pass the
   reason via the context used by the Keychain query.
   *Done when:* verified on a physical device: one Face ID prompt per connect.
+  *Code done 2026-12-28, device check pending:*
+  `KeychainManager.retrieveSSHKey(for:authenticating:)` authenticates and reads the
+  item with one `LAContext`; the check in `SSHTerminalView` is gone. The check
+  itself was kept, because the stored item is not always protected (C8). Tests
+  cover that the app asks once, only when required, and what cancelling and
+  disconnecting do. The simulator does not enforce the item's protection, so it
+  cannot show whether the Keychain prompts again.
 
 - [ ] **C4 · Keychain read off the main actor** (S)
   `SecItemCopyMatching` with biometric access control blocks the main thread
@@ -239,6 +246,13 @@ Tests and CI so that phases C–E can be reviewed on behaviour, not on faith.
   OpenSSH 8.8 and later refuse it by default, so RSA keys do not work with
   current servers. Sign with `rsa-sha2-512` / `rsa-sha2-256`, or drop RSA.
   *Done when:* an RSA key signs in to an sshd with default settings.
+
+- [ ] **C8 · The Face ID switch applies to the stored key** (S)
+  Editing a host without pasting its key again leaves the Keychain item as it
+  was. Switched on, only the app's own check protects the key; switched off, the
+  Keychain still prompts. Store the key again with the new protection.
+  *Done when:* after changing only the switch, the item has the matching access
+  control.
 
 ## Phase D — Terminal
 

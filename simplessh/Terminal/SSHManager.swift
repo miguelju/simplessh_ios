@@ -112,6 +112,8 @@ class SSHManager: ObservableObject {
         case channelCreationFailed
         case shellStartFailed(String)
         case keyParsingFailed(String)
+        /// The key store did not hand over the key.
+        case keyUnavailable(String)
         case networkError(String)
         /// The user did not trust the key of a host seen for the first time.
         case hostKeyNotTrusted
@@ -130,6 +132,8 @@ class SSHManager: ObservableObject {
                 return "Failed to start shell: \(reason)"
             case .keyParsingFailed(let reason):
                 return "The SSH private key could not be used: \(reason)"
+            case .keyUnavailable(let reason):
+                return reason
             case .networkError(let reason):
                 return "Network error: \(reason)"
             case .hostKeyNotTrusted:
@@ -161,20 +165,30 @@ class SSHManager: ObservableObject {
         terminal.reset()
         scheduleRender()
 
-        // Retrieve the private key
-        guard let storedKey = keyStore.retrieveSSHKey(for: connection.id.uuidString) else {
-            let error = SSHError.keyParsingFailed("No key found for this host")
-            self.lastError = error
-            self.statusMessage = "Failed to retrieve SSH key"
-            throw error
-        }
-
         // Identifies this attempt from here on: `disconnect()` can be called
-        // while the key is being read.
+        // while the user is asked for Face ID or the key is being read.
         let transport = TransportMonitor { [weak self] closed in
             Task { @MainActor [weak self] in self?.transportDidClose(closed) }
         }
         pendingTransport = transport
+
+        // Retrieve the private key, asking for Face ID or the passcode if the
+        // host requires it
+        let storedKey: StoredSSHKey
+        do {
+            storedKey = try await keyStore.retrieveSSHKey(
+                for: connection.id.uuidString,
+                authenticating: connection.requiresBiometric
+                    ? "Authenticate to access SSH key for \(connection.name)" : nil)
+        } catch {
+            guard pendingTransport === transport else { throw Self.cancelled }
+            pendingTransport = nil
+            let sshError = SSHError.keyUnavailable(error.localizedDescription)
+            self.lastError = sshError
+            self.statusMessage = "Failed to retrieve SSH key"
+            throw sshError
+        }
+        guard pendingTransport === transport else { throw Self.cancelled }
 
         // Read the private key
         let privateKey: SSHPrivateKey

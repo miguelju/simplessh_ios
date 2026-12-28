@@ -95,11 +95,30 @@ class KeychainManager {
         }
     }
 
-    /// Retrieves an SSH private key from the Keychain
-    /// This will trigger biometric authentication if required
-    /// - Parameter identifier: Unique identifier for the key
-    /// - Returns: The private key, or nil if not found or authentication failed
-    func retrieveSSHKey(for identifier: String) -> StoredSSHKey? {
+    /// Retrieves an SSH private key from the Keychain.
+    ///
+    /// `reason` asks for Face ID or the passcode before the Keychain is read. The
+    /// stored item cannot be relied on for that: it keeps the protection it was
+    /// stored with, so it has none if the host's switch was turned on later. An
+    /// item that is protected accepts the same `LAContext`, so it does not prompt
+    /// again. Without a `reason` a protected item still prompts by itself.
+    /// - Parameters:
+    ///   - identifier: Unique identifier for the key
+    ///   - reason: Text for the prompt, or nil not to ask
+    func retrieveSSHKey(for identifier: String, authenticating reason: String?) async throws -> StoredSSHKey {
+        let context = LAContext()
+        context.localizedReason = "Authenticate to access SSH key"
+        if let reason {
+            context.localizedFallbackTitle = "Use Passcode"
+            do {
+                // Face ID / Touch ID, with the passcode as fallback
+                try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
+            } catch {
+                print("Authentication failed: \(error.localizedDescription)")
+                throw KeyStoreError.notAuthenticated
+            }
+        }
+
         // Build query dictionary
         var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -107,6 +126,7 @@ class KeychainManager {
             kSecAttrAccount as String: identifier,
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne,
+            kSecUseAuthenticationContext as String: context,
         ]
 
         // Add access group if specified
@@ -114,20 +134,23 @@ class KeychainManager {
             query[kSecAttrAccessGroup as String] = accessGroup
         }
 
-        // Add biometric authentication prompt
-        let context = LAContext()
-        context.localizedReason = "Authenticate to access SSH key"
-        query[kSecUseAuthenticationContext as String] = context
-
         // Retrieve from keychain
         var result: AnyObject?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
 
-        if status == errSecSuccess, let data = result as? Data {
-            return StoredSSHKey(encoded: data)
-        } else {
+        switch status {
+        case errSecSuccess:
+            guard let data = result as? Data, let key = StoredSSHKey(encoded: data) else {
+                throw KeyStoreError.unreadable(errSecDecode)
+            }
+            return key
+        case errSecItemNotFound:
+            throw KeyStoreError.notFound
+        case errSecUserCanceled, errSecAuthFailed, errSecInteractionNotAllowed:
+            throw KeyStoreError.notAuthenticated
+        default:
             print("Failed to retrieve SSH key: \(status)")
-            return nil
+            throw KeyStoreError.unreadable(status)
         }
     }
 
@@ -189,25 +212,6 @@ class KeychainManager {
             return "None"
         @unknown default:
             return "Unknown"
-        }
-    }
-
-    /// Authenticates the user with biometrics or passcode as fallback
-    /// - Parameter reason: The reason to display to the user
-    /// - Returns: True if authentication succeeded, false otherwise
-    func authenticateUserWithPasscode(reason: String) async -> Bool {
-        let context = LAContext()
-        context.localizedFallbackTitle = "Use Passcode"
-
-        do {
-            let success = try await context.evaluatePolicy(
-                .deviceOwnerAuthentication,  // Allows passcode fallback
-                localizedReason: reason
-            )
-            return success
-        } catch {
-            print("Authentication failed: \(error.localizedDescription)")
-            return false
         }
     }
 }

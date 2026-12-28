@@ -71,6 +71,9 @@ item ids (A1, B3, …) refer to [`ROADMAP.md`](ROADMAP.md).
   `ecdsa-sha2-nistp256`) instead of "unknown".
 
 ### Changed
+- C3 — Connecting to a host that requires Face ID asks once instead of twice. After
+  a cancelled prompt the message says that authentication is required, also where it
+  used to say that no key was found.
 - C2 — A key is read when the host is saved, so one the app cannot use is reported
   in the form instead of at the first connection. Damaged keys are refused, with
   the reason.
