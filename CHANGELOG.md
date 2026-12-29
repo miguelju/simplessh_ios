@@ -46,6 +46,9 @@ item ids (A1, B3, …) refer to [`ROADMAP.md`](ROADMAP.md).
   the tests; `README.md` documents the command.
 
 ### Fixed
+- Tests: the C4 test that checks the main actor stays free failed on a slow CI
+  machine, because its stand-in for the Keychain gave up after 5 seconds. It now
+  waits 60.
 - The Face ID switch in the host form looked on when it was off, and its track
   vanished when it was on, because it was blue on a blue row. It is now green
   when on and grey when off, with "On" or "Off" written beside it.

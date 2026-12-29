@@ -21,8 +21,9 @@ struct KeychainManagerTests {
         let answered = DispatchSemaphore(value: 0)
         let keychain = KeychainManager { _, result in
             prompted.yield()
-            // Gives up instead of hanging the test run
-            guard answered.wait(timeout: .now() + 5) == .success else { return errSecInteractionNotAllowed }
+            // Gives up instead of hanging the test run, but late: on a busy CI
+            // machine the main actor needed more than 5 seconds to answer
+            guard answered.wait(timeout: .now() + 60) == .success else { return errSecInteractionNotAllowed }
             result?.pointee = Data("key".utf8) as CFData
             return errSecSuccess
         }
