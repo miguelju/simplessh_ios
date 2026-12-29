@@ -224,11 +224,19 @@ Tests and CI so that phases C–E can be reviewed on behaviour, not on faith.
   disconnecting do. The simulator does not enforce the item's protection, so the
   single prompt was checked on a physical iPhone.
 
-- [ ] **C4 · Keychain read off the main actor** (S)
+- [x] **C4 · Keychain read off the main actor** (S)
   `SecItemCopyMatching` with biometric access control blocks the main thread
   while the system sheet is up. Run it on a background task and `await` it.
   *Done when:* main-thread checker is quiet; UI stays responsive during the
   prompt.
+  *Done 2026-12-28:* `KeychainManager.copyMatching(_:)` runs the read on a
+  dispatch queue, not in a Swift task, because it can block for as long as the
+  user takes to answer. `KeychainManagerTests` blocks a stand-in for the call until
+  the main actor answers; with the read back on the main actor it fails. The
+  thread checkers are quiet in the simulator, but they were before this change too,
+  so they prove nothing here. Since C3 the Keychain prompts by itself only for a
+  host whose switch was turned off later (C8). The simulator does not show that
+  prompt, and it was not checked on a physical iPhone.
 
 - [ ] **C5 · Confirm before delete** (S)
   Swipe-to-delete and the context-menu Delete destroy the private key with

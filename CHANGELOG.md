@@ -74,6 +74,9 @@ item ids (A1, B3, …) refer to [`ROADMAP.md`](ROADMAP.md).
   `ecdsa-sha2-nistp256`) instead of "unknown".
 
 ### Changed
+- C4 — The key is read from the Keychain in the background. The app no longer
+  freezes while the Keychain waits for Face ID or the passcode, as it does for a
+  host whose Face ID switch was turned off after it was saved.
 - C3 — Connecting to a host that requires Face ID asks once instead of twice. After
   a cancelled prompt the message says that authentication is required, also where it
   used to say that no key was found.

@@ -16,8 +16,14 @@ class KeychainManager {
     /// Shared singleton instance
     static let shared = KeychainManager()
 
-    /// Private initializer to enforce singleton pattern
-    private init() {}
+    /// `SecItemCopyMatching`, or a stand-in in the tests.
+    typealias CopyMatching = @Sendable (CFDictionary, UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus
+    private let copyMatching: CopyMatching
+
+    /// The app uses `shared`; only the tests create others.
+    init(copyMatching: @escaping CopyMatching = { SecItemCopyMatching($0, $1) }) {
+        self.copyMatching = copyMatching
+    }
 
     // MARK: - Keychain Constants
 
@@ -135,12 +141,11 @@ class KeychainManager {
         }
 
         // Retrieve from keychain
-        var result: AnyObject?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        let (status, data) = await copyMatching(query as CFDictionary)
 
         switch status {
         case errSecSuccess:
-            guard let data = result as? Data, let key = StoredSSHKey(encoded: data) else {
+            guard let data, let key = StoredSSHKey(encoded: data) else {
                 throw KeyStoreError.unreadable(errSecDecode)
             }
             return key
@@ -151,6 +156,23 @@ class KeychainManager {
         default:
             print("Failed to retrieve SSH key: \(status)")
             throw KeyStoreError.unreadable(status)
+        }
+    }
+
+    /// Runs the Keychain read on a dispatch queue. A protected item can put up its
+    /// own prompt, and the call returns only when the user has answered: on the
+    /// main actor the app would freeze behind it, and in a Swift task it would
+    /// hold one of the few threads that all tasks share.
+    private func copyMatching(_ query: CFDictionary) async -> (OSStatus, Data?) {
+        // Handed over to the queue and not used here again
+        nonisolated(unsafe) let query = query
+        let copyMatching = copyMatching
+        return await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                var result: CFTypeRef?
+                let status = copyMatching(query, &result)
+                continuation.resume(returning: (status, result as? Data))
+            }
         }
     }
 

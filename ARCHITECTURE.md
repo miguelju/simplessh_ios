@@ -146,7 +146,7 @@ connectToServer()
  │   ├─ terminal.reset(); render
  │   ├─ await keyStore.retrieveSSHKey(id, authenticating: reason if requiresBiometric)   ← see Keychain
  │   │     LAContext.evaluatePolicy(.deviceOwnerAuthentication)   ← Face ID / passcode, only with a reason
- │   │     SecItemCopyMatching with the same LAContext
+ │   │     SecItemCopyMatching with the same LAContext, on a dispatch queue
  │   ├─ await SSHPrivateKey.read() → SSHAuthenticationMethod (see Key parsing; `disconnect()` can end the attempt here)
  │   ├─ SSHClient.connect(host, port, authenticationMethod, hostKeyValidator: .custom(verifier), reconnect: .never,
  │   │                    channelHandlers: [transport])          ← see Host-key verification
@@ -331,6 +331,11 @@ item (roadmap C8), so for a host whose switch was turned on later it is the only
 check. The simulator hands out protected items without asking, so only a device
 shows how many prompts there are.
 
+The read itself runs on a dispatch queue. A protected item can still put up its own
+prompt, for a host whose switch was turned off later, and `SecItemCopyMatching`
+returns only when the user has answered it. On the main actor the app would freeze
+meanwhile.
+
 ## Tests
 
 `simplesshTests` is a Swift Testing bundle hosted by the app (`@testable import
@@ -352,6 +357,9 @@ simulator; nothing touches the Keychain, Face ID or any host but `127.0.0.1`.
   key, invalid key, and a valid key that reaches a refused TCP connection on
   `127.0.0.1:1` (no server involved). Render-theme changes are asserted through
   `outputVersion` and the fonts in `renderedScreen`.
+- **KeychainManager** — `retrieveSSHKey` with a stand-in for `SecItemCopyMatching`:
+  the main actor stays free while the call blocks, and each failure gives its
+  message.
 - **Host keys** — fingerprints are compared with recorded `ssh-keygen -lf`
   output. `HostKeyVerificationTests` runs `SSHManager.connect` against
   `TestSSHServer`, a Citadel server in the test process, for first use (trust
@@ -366,11 +374,11 @@ Run: `xcodebuild … -scheme simplessh -sdk iphonesimulator -destination … tes
 ## Concurrency
 
 The module defaults to `MainActor` isolation (`SWIFT_DEFAULT_ACTOR_ISOLATION`).
-`SSHManager` is `@MainActor`; the PTY loop runs in a detached `Task` and hops
-back with `MainActor.run` for every output chunk. The stdin writer is held as
-`nonisolated(unsafe)` so the PTY closure can set it. Citadel's own work runs on
-SwiftNIO event loops. Keychain calls are synchronous on the main actor today
-(roadmap C4).
+`SSHManager` is `@MainActor`; the PTY loop runs in a `Task` and hands every output
+chunk to the main actor with `MainActor.run`. Input reaches the PTY through one
+`AsyncStream` with one writer. Citadel's own work runs on SwiftNIO event loops.
+Reading a key from the Keychain runs on a dispatch queue, because it can wait for
+the user. Storing and deleting keys never prompt and stay on the main actor.
 
 ## Configuration
 
