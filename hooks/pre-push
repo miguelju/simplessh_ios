@@ -11,6 +11,12 @@
 # Self-test (no push):      hooks/pre-push --self-test
 # Never bypass with --no-verify; fix the diff instead.
 set -euo pipefail
+# Never pipe the diff into a reader that stops at its first match (grep -q, awk
+# exit). On a diff bigger than the pipe buffer (64 KB) the writer then dies of
+# SIGPIPE, pipefail makes the pipeline fail, and the match is read as "clean".
+# A here-string has no writer to kill.
+# Bytes, not characters: a line that is not valid UTF-8 must be searched too.
+export LC_ALL=C
 
 # Reads a unified diff on stdin. Returns 0 when clean, 1 on a match.
 scan() {
@@ -18,11 +24,11 @@ scan() {
     diff="$(cat)"
     [ -z "$diff" ] && return 0
 
-    if printf '%s\n' "$diff" | awk '
+    if awk '
         /^\+.*-----BEGIN (RSA |EC |OPENSSH |DSA |ENCRYPTED )?PRIVATE KEY-----/ { armed = 1; next }
         armed && /^\+[A-Za-z0-9+\/=]+[[:space:]]*$/ && length($0) > 40 { found = 1; exit }
         { armed = 0 }
-        END { exit found ? 0 : 1 }'; then
+        END { exit found ? 0 : 1 }' <<<"$diff"; then
         echo "ABORT pre-push: the diff adds a private-key block" >&2
         return 1
     fi
@@ -31,13 +37,13 @@ scan() {
         'aws_secret_access_key'
         'aws_access_key_id[^A-Z0-9]*AKIA[A-Z0-9]{16}'
         '(ghp|gho|ghs|ghu|ghr)_[A-Za-z0-9]{36,}'
-        'ops_[A-Za-z0-9_-]{30,}'
+        '(^|[^A-Za-z0-9_])ops_[A-Za-z0-9_-]{30,}'
         'tskey-[a-z]+-[A-Za-z0-9-]{30,}'
         'xox[bpoars]-[0-9]+-[0-9]+-[A-Za-z0-9]{20,}'
     )
     local pat
     for pat in "${patterns[@]}"; do
-        if printf '%s\n' "$diff" | grep -qE "$pat"; then
+        if grep -qE -e "$pat" <<<"$diff"; then
             echo "ABORT pre-push: the diff matches credential pattern: $pat" >&2
             return 1
         fi
@@ -67,6 +73,16 @@ if [ "${1:-}" = "--self-test" ]; then
     if echo '+token = ghp_0123456789abcdefghijklmnopqrstuvwxyzAB' | scan 2>/dev/null; then
         fail "a GitHub token was not blocked"
     fi
+    # A secret at the top of a diff far bigger than the pipe buffer.
+    awk 'BEGIN { for (i = 0; i < 40000; i++) print "+filler line " i }' >"$tmp/big"
+    if { printf '+t = %s\n' "gh""p_0123456789abcdefghijklmnopqrstuvwxyzAB"; cat "$tmp/big"; } | scan 2>/dev/null; then
+        fail "a token at the top of a large diff was not blocked"
+    fi
+    if { sed 's/^/+/' "$tmp/key"; cat "$tmp/big"; } | scan 2>/dev/null; then
+        fail "a private key at the top of a large diff was not blocked"
+    fi
+    scan <"$tmp/big" || fail "a large clean diff was blocked"
+    printf '+def test_st%s_the_recording_when_it_gets_quiet():\n' "ops_after" | scan || fail "a function name was taken for a 1Password token"
     echo "pre-push self-test passed"
     exit 0
 fi
